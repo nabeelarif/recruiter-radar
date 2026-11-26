@@ -15,7 +15,10 @@ public struct TimelineEvent: Identifiable, Hashable, Sendable {
 
     public var date: Date { message.date }
     public var isFromMe: Bool { message.isFromMe }
-    public var threadKey: String { "\(message.account)|\(message.threadId)" }
+    public var threadKey: String { Self.threadKey(account: message.account, threadID: message.threadId) }
+
+    /// Also the stored `ThreadBackfillRecord.key` format.
+    static func threadKey(account: String, threadID: String) -> String { "\(account)|\(threadID)" }
 }
 
 public struct Recruiter: Hashable, Sendable, Identifiable {
@@ -60,8 +63,9 @@ public struct Opportunity: Identifiable, Hashable, Sendable {
 
     public var stage: Stage { StageRules.effectiveStage(computed: computedStage, override: stageOverride, events: events) }
     public var accounts: [String] { Array(Set(events.map(\.message.account))).sorted() }
-    public var threadKeys: Set<String> { Set(events.map(\.threadKey)) }
     public var messageKeys: Set<String> { Set(events.map(\.key)) }
+    /// Same as `messageKeys.contains`, without building the set.
+    public func contains(messageKey: String) -> Bool { events.contains { $0.key == messageKey } }
     public var firstSeen: Date { events.first?.date ?? .distantPast }
     public var lastActivity: Date { events.last?.date ?? .distantPast }
     public var lastEvent: TimelineEvent? { events.last }
@@ -69,6 +73,7 @@ public struct Opportunity: Identifiable, Hashable, Sendable {
 
     public var displayCompany: String { company ?? (isUndisclosedClient ? "Undisclosed client" : "Unknown company") }
     public var displayTitle: String { title ?? events.first(where: { !$0.isFromMe })?.message.subject ?? "Untitled role" }
+    public var headline: String { "\(displayCompany) — \(displayTitle)" }
 
     /// Meetings mentioned anywhere in the timeline.
     public var meetings: [(event: TimelineEvent, meeting: Meeting)] {

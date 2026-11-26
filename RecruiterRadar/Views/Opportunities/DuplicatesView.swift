@@ -25,7 +25,7 @@ struct DuplicatesView: View {
                                     StageBadge(stage: model.displayStage(o))
                                         .frame(width: 104, alignment: .leading)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text("\(o.displayCompany) — \(o.displayTitle)").font(.headline)
+                                        Text(o.headline).font(.headline)
                                         Text(o.recruiters.map { [$0.displayName, $0.agency].compactMap { $0 }.joined(separator: ", ") }.joined(separator: " · "))
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
@@ -60,10 +60,6 @@ struct ConfidenceBadge: View {
         case .medium: ("Medium confidence", .orange)
         case .low: ("Low confidence", .gray)
         }
-        Text("\(text) · \(Int(group.confidence * 100))%")
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(color.opacity(0.18), in: Capsule())
-            .foregroundStyle(color)
+        TintedBadge(text: "\(text) · \(Int(group.confidence * 100))%", color: color, lineLimit: nil)
     }
 }

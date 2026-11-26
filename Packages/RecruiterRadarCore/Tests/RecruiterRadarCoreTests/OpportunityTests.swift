@@ -504,8 +504,7 @@ struct DecisionPersistenceTests {
         """
         http.on("/threads/\(outreach.threadId)", json: threadJSON)
         let extractor = StubExtractor { _ in Extraction(isJobRelated: true, jobTitle: "Senior iOS Developer", eventType: .initialOutreach) }
-        let pipeline = ExtractionPipeline(store: store, makeClient: { GmailClient(account: $0, http: http, tokens: StaticTokenSource("t"), retry: noSleepRetry) },
-                                          extractor: extractor, model: "m")
+        let pipeline = ExtractionPipeline(store: store, makeClient: http.gmailClients, extractor: extractor, model: "m")
         let s = try await pipeline.run(account: "me@gmail.com")
         #expect(s.backfilledMessages == 1)
         _ = try await pipeline.run(account: "me@gmail.com")

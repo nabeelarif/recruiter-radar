@@ -65,7 +65,7 @@ struct OpportunityDetailView: View {
             }
             Menu("Merge Into", systemImage: "arrow.triangle.merge") {
                 ForEach(model.opportunities.filter { $0.id != o.id }) { other in
-                    Button("\(other.displayCompany) — \(other.displayTitle)") { Task { await model.merge(o, into: other) } }
+                    Button(other.headline) { Task { await model.merge(o, into: other) } }
                 }
             }
         } label: {
@@ -84,15 +84,16 @@ struct OpportunityDetailView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Interview\(next.event.extraction?.interviewRound.map { " · round \($0)" } ?? "")").font(.headline)
                     Text(next.meeting.start.formatted(date: .complete, time: .shortened)
-                         + (next.meeting.platform.map { " · \($0)" } ?? "")).font(.callout)
+                         + next.meeting.platformSuffix).font(.callout)
                 }
             } trailing: {
-                if let url = next.meeting.joinURL.flatMap(URL.init(string:)) {
+                if let url = next.meeting.joinLink {
                     Link("Join", destination: url).buttonStyle(.borderedProminent)
                 }
             }
         }
-        if case .needsFollowUp(let since, let due, let reason) = model.followUp[o.id] ?? .none {
+        let status = model.followUpStatus(for: o)
+        if case .needsFollowUp(let since, let due, let reason) = status {
             Banner(tint: .orange, systemImage: "bell.badge") {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Time to follow up").font(.headline)
@@ -104,7 +105,7 @@ struct OpportunityDetailView: View {
                     Button("Open in Gmail") { NSWorkspace.shared.open(last.message.gmailURL) }
                 }
             }
-        } else if case .goneQuiet(let since) = model.followUp[o.id] ?? .none {
+        } else if case .goneQuiet(let since) = status {
             Banner(tint: .brown, systemImage: "moon.zzz") {
                 Text("Gone quiet — nothing since \(since.formatted(date: .abbreviated, time: .omitted)).").font(.callout)
             } trailing: { EmptyView() }
@@ -232,9 +233,8 @@ struct TimelineItemView: View {
                 if let m = event.extraction?.meeting {
                     HStack(spacing: 8) {
                         Image(systemName: "calendar").foregroundStyle(.blue)
-                        Text(m.start.formatted(date: .abbreviated, time: .shortened)
-                             + (m.platform.map { " · \($0)" } ?? "")).font(.caption)
-                        if let url = m.joinURL.flatMap(URL.init(string:)), m.start > .now.addingTimeInterval(-3600) {
+                        Text(m.start.formatted(date: .abbreviated, time: .shortened) + m.platformSuffix).font(.caption)
+                        if let url = m.joinLink, m.start > .now.addingTimeInterval(-3600) {
                             Link("Join", destination: url).font(.caption)
                         }
                     }
@@ -306,34 +306,5 @@ struct StageMenu: View {
         }
         .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize()
         .help("Change stage")
-    }
-}
-
-/// Simple wrapping HStack.
-struct FlowLayout: Layout {
-    var spacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, width: CGFloat = 0
-        for s in subviews {
-            let size = s.sizeThatFits(.unspecified)
-            if x + size.width > maxWidth, x > 0 { x = 0; y += rowHeight + spacing; rowHeight = 0 }
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-            width = max(width, x)
-        }
-        return CGSize(width: min(width, maxWidth), height: y + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
-        for s in subviews {
-            let size = s.sizeThatFits(.unspecified)
-            if x + size.width > bounds.maxX, x > bounds.minX { x = bounds.minX; y += rowHeight + spacing; rowHeight = 0 }
-            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
     }
 }

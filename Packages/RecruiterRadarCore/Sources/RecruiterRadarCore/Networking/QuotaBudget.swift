@@ -36,8 +36,6 @@ public actor QuotaBudget {
 
     public func setOnPause(_ handler: @escaping @Sendable (Date) -> Void) { onPause = handler }
 
-    public var pausedUntilDate: Date? { pausedUntil.flatMap { $0 > now() ? $0 : nil } }
-
     /// Waits until `units` can be spent without exceeding the budget.
     public func spend(_ units: Int) async throws {
         let cost = min(Double(units), unitsPerMinute)

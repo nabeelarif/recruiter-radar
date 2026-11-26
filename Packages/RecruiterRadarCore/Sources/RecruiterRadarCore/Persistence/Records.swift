@@ -106,8 +106,6 @@ public struct ProcessingState: Equatable, Sendable {
     public var extractedAt: Date?
     public var lastError: String?
     public var attempts: Int
-
-    public var needsExtraction: Bool { prefilterPassed && extraction == nil }
 }
 
 /// A user decision (merge, "different", split, note, stage override). Survives every rebuild.
@@ -120,9 +118,11 @@ public final class UserDecisionRecord {
     public var date: Date
 
     public init(kind: String, subject: String, value: String, date: Date) {
-        self.key = "\(kind)|\(subject)"
+        self.key = Self.key(kind: kind, subject: subject)
         self.kind = kind; self.subject = subject; self.value = value; self.date = date
     }
+
+    static func key(kind: String, subject: String) -> String { "\(kind)|\(subject)" }
 }
 
 /// Job threads whose full message list (incl. my replies) has been fetched once.

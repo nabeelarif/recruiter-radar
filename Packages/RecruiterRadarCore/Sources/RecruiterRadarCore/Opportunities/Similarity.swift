@@ -15,7 +15,7 @@ public enum Similarity {
     static let titleSynonyms: [String: String] = [
         "sr": "senior", "snr": "senior", "jr": "junior", "dev": "developer", "devs": "developer", "developers": "developer",
         "engineer": "developer", "engineers": "developer", "programmer": "developer", "eng": "developer", "swe": "developer",
-        "mgr": "manager", "mobile": "mobile", "apple": "ios", "iphone": "ios", "lead": "lead", "tech": "technical",
+        "mgr": "manager", "apple": "ios", "iphone": "ios", "tech": "technical",
         "principle": "principal", "architecture": "architect",
     ]
     static let textStopwords: Set<String> = [
@@ -31,8 +31,7 @@ public enum Similarity {
     }
 
     public static func companyTokens(_ s: String) -> Set<String> {
-        let t = Set(words(s).filter { !companyStopwords.contains($0) })
-        return t.isEmpty ? Set(words(s)) : t
+        Set(companyWordsInOrder(s))
     }
 
     public static func titleTokens(_ s: String) -> Set<String> {
@@ -71,7 +70,11 @@ public enum Similarity {
     }
 
     public static func title(_ a: String, _ b: String) -> Double {
-        let ta = titleTokens(a), tb = titleTokens(b)
+        title(tokens: titleTokens(a), titleTokens(b))
+    }
+
+    /// For callers comparing the same titles many times: pass precomputed `titleTokens`.
+    static func title(tokens ta: Set<String>, _ tb: Set<String>) -> Double {
         guard !ta.isEmpty, !tb.isEmpty else { return 0 }
         // Different platforms are never the same role.
         let platforms: Set<String> = ["ios", "android", "flutter", "web", "backend", "frontend", "react", "kotlin", "java", "net", "python"]

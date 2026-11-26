@@ -25,10 +25,14 @@ public enum PreFilter {
         "invitations", "updates-noreply", "linkedin", "member", "groups-noreply", "learning",
     ]
     static let atsDomains = [
-        "greenhouse.io", "greenhouse-mail.io", "lever.co", "hire.lever.co", "myworkday.com", "workday.com",
+        "greenhouse.io", "greenhouse-mail.io", "lever.co", "myworkday.com", "workday.com",
         "ashbyhq.com", "smartrecruiters.com", "icims.com", "jobvite.com", "bamboohr.com", "successfactors.com",
         "taleo.net", "workablemail.com", "workable.com", "recruitee.com", "teamtailor.com",
     ]
+    /// An applicant tracking system's domain or any subdomain of it.
+    static func isATSDomain(_ domain: String) -> Bool {
+        atsDomains.contains { domain == $0 || domain.hasSuffix("." + $0) }
+    }
     static let personalDomains: Set<String> = ["gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "live.com"]
 
     /// (pattern, weight). Matched case-insensitively with word boundaries.
@@ -69,8 +73,10 @@ public enum PreFilter {
         let text = [m.subject, m.snippet, String((m.bodyText ?? "").prefix(4_000)), m.from.name ?? ""]
             .joined(separator: "\n").lowercased()
 
+        var isLinkedInMessage = false
         if domain.hasSuffix("linkedin.com") {
             if linkedInMessageSenders.contains(local) || subject.contains("inmail") || subject.contains("sent you a message") || subject.contains("new message") {
+                isLinkedInMessage = true
                 add(6, "LinkedIn message")
             } else if local.hasPrefix("jobs-noreply") && subject.contains("application") {
                 add(3, "LinkedIn application update")
@@ -78,7 +84,8 @@ public enum PreFilter {
                 add(-6, "LinkedIn alert/notification")
             }
         }
-        if atsDomains.contains(where: { domain == $0 || domain.hasSuffix("." + $0) }) {
+        let isATS = isATSDomain(domain)
+        if isATS {
             add(4, "applicant tracking system")
         }
         let isCalendar = m.hasCalendarInvite || local.hasPrefix("calendar-notification")
@@ -99,7 +106,7 @@ public enum PreFilter {
         for (pattern, weight) in noiseSignals where matches(pattern, in: subject) || matches(pattern, in: m.snippet.lowercased()) {
             add(weight, "“\(pattern)”")
         }
-        if m.isBulk, !reasons.contains(where: { $0.contains("applicant tracking") || $0.contains("LinkedIn message") }) {
+        if m.isBulk, !isATS, !isLinkedInMessage {
             add(-3, "bulk mail")
         }
         if m.labelIds.contains("CATEGORY_PROMOTIONS") { add(-3, "Promotions tab") }

@@ -1,11 +1,8 @@
 import Foundation
 
 public enum SyncPhase: Equatable, Sendable {
-    case idle
     case listing
     case fetching(done: Int, total: Int)
-    case finished(newMessages: Int, at: Date)
-    case failed(String)
 }
 
 public struct SyncProgress: Equatable, Sendable {
@@ -68,12 +65,10 @@ public actor SyncEngine {
             state.lastSyncAt = now()
             state.lastError = nil
             try await store.save(state)
-            report(.finished(newMessages: result.newMessages.count, at: now()))
             return result
         } catch {
             state.lastError = error.localizedDescription
             try? await store.save(state)
-            report(.failed(error.localizedDescription))
             throw error
         }
     }
@@ -97,7 +92,7 @@ public actor SyncEngine {
                              state: inout SyncState, report: @Sendable (SyncPhase) -> Void) async throws -> SyncResult {
         report(.listing)
         let (added, latest) = try await client.messagesAdded(since: since)
-        let known = try await store.knownIDs(account: config.email)
+        let known: Set<String> = added.isEmpty ? [] : try await store.knownIDs(account: config.email)
         let candidates = added.filter { !known.contains($0.id) }
         guard !candidates.isEmpty else {
             if let latest { state.historyID = latest }
@@ -125,9 +120,8 @@ public actor SyncEngine {
 
     /// Keep a History API message if it's in a configured label, or it's a reply (incl. mine) in a thread we already track.
     static func keep(_ m: EmailMessage, labelIDs: Set<String>, knownThreads: Set<String>) -> Bool {
-        let labels = Set(m.labelIds)
-        if labels.contains("SPAM") || labels.contains("TRASH") || labels.contains("DRAFT") { return false }
-        return !labels.isDisjoint(with: labelIDs) || knownThreads.contains(m.threadId)
+        if m.isDiscarded { return false }
+        return !labelIDs.isDisjoint(with: m.labelIds) || knownThreads.contains(m.threadId)
     }
 
     private func labelFilter(client: GmailClient, config: GmailAccountConfig) async throws -> Set<String> {
@@ -161,19 +155,17 @@ public actor SyncEngine {
         let width = concurrency
         return try await withThrowingTaskGroup(of: EmailMessage.self) { group in
             var iterator = refs.makeIterator()
-            for _ in 0..<min(width, refs.count) {
-                if let ref = iterator.next() {
-                    group.addTask { EmailMessage(gmail: try await client.message(id: ref.id), account: account) }
-                }
+            func addNext() {
+                guard let ref = iterator.next() else { return }
+                group.addTask { EmailMessage(gmail: try await client.message(id: ref.id), account: account) }
             }
+            for _ in 0..<width { addNext() }
             var out: [EmailMessage] = []
             out.reserveCapacity(refs.count)
             while let m = try await group.next() {
                 out.append(m)
                 report(.fetching(done: out.count, total: refs.count))
-                if let ref = iterator.next() {
-                    group.addTask { EmailMessage(gmail: try await client.message(id: ref.id), account: account) }
-                }
+                addNext()
             }
             return out
         }

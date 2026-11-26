@@ -71,3 +71,10 @@ extension URLRequest {
 }
 
 let noSleepRetry = RetryPolicy(maxAttempts: 4, sleep: { _ in }, jitter: { 0 })
+
+extension MockHTTPClient {
+    /// A `makeClient` backed by this mock, with a fixed token and no retry delays.
+    var gmailClients: @Sendable (String) -> GmailClient {
+        { [self] account in GmailClient(account: account, http: self, tokens: StaticTokenSource("t"), retry: noSleepRetry) }
+    }
+}

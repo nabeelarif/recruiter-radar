@@ -98,7 +98,7 @@ struct RateLimitRecoveryTests {
         http.on("/profile", json: #"{"emailAddress":"me@gmail.com","historyId":"10"}"#)
         http.on("/messages", json: #"{"messages":[]}"#)
         http.on("/history", json: #"{"historyId":"11"}"#)
-        let engine = SyncEngine(store: store, makeClient: { GmailClient(account: $0, http: http, tokens: StaticTokenSource("t"), retry: noSleepRetry) })
+        let engine = SyncEngine(store: store, makeClient: http.gmailClients)
         let a = GmailAccountConfig(email: "me@gmail.com")
         #expect(try await engine.sync(account: a, lookbackMonths: 4, narrowToJobMail: true).mode == .full)
         #expect(try await engine.sync(account: a, lookbackMonths: 4, narrowToJobMail: true).mode == .incremental)

@@ -14,9 +14,9 @@ struct OpportunityBrowser: View {
         model.opportunities.filter { o in
             let stage = model.displayStage(o)
             switch filter {
-            case .all: return !stage.isClosed && stage != .goneQuiet
-            case .needsFollowUp: return model.followUp[o.id]?.needsFollowUp == true
-            case .closed: return stage.isClosed || stage == .goneQuiet
+            case .all: return stage.isActive
+            case .needsFollowUp: return model.followUpStatus(for: o).needsFollowUp
+            case .closed: return !stage.isActive
             }
         }
     }
@@ -25,15 +25,13 @@ struct OpportunityBrowser: View {
         let r = query.apply(base, now: .now) { model.displayStage($0) }
         guard filter == .needsFollowUp else { return r }
         // Oldest-waiting first.
-        return r.sorted { a, b in
-            if case .needsFollowUp(let sa, _, _) = model.followUp[a.id] ?? .none,
-               case .needsFollowUp(let sb, _, _) = model.followUp[b.id] ?? .none { return sa < sb }
-            return a.lastActivity < b.lastActivity
-        }
+        func waitingSince(_ o: Opportunity) -> Date { model.followUpStatus(for: o).waitingSince ?? o.lastActivity }
+        return r.sorted { waitingSince($0) < waitingSince($1) }
     }
 
     var body: some View {
-        HSplitView {
+        let rows = rows   // filtering and searching isn't free: do it once per render
+        return HSplitView {
             VStack(spacing: 0) {
                 FilterBar(query: $query, resultCount: rows.count)
                 Divider()

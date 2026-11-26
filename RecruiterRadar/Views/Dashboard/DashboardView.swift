@@ -4,15 +4,11 @@ import RecruiterRadarCore
 struct DashboardView: View {
     @Environment(AppModel.self) private var model
     @Binding var sidebar: SidebarItem?
-    @Binding var selection: Opportunity.ID?
     @State private var detail: Opportunity.ID?
 
-    private var open: [Opportunity] {
-        model.opportunities.filter { let s = model.displayStage($0); return !s.isClosed && s != .goneQuiet }
-    }
     private var followUps: [(Opportunity, Date, String)] {
         model.opportunities.compactMap { o in
-            if case .needsFollowUp(let since, _, let reason) = model.followUp[o.id] ?? .none { return (o, since, reason) }
+            if case .needsFollowUp(let since, _, let reason) = model.followUpStatus(for: o) { return (o, since, reason) }
             return nil
         }
         .sorted { $0.1 < $1.1 }
@@ -23,7 +19,9 @@ struct DashboardView: View {
     }
 
     var body: some View {
-        ScrollView {
+        let open = model.activeOpportunities
+        let followUps = followUps
+        return ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 14) {
                     StatCard(title: "Open", value: open.count, systemImage: "briefcase", tint: .blue) { sidebar = .all }
@@ -47,7 +45,7 @@ struct DashboardView: View {
                                     HStack(spacing: 10) {
                                         Avatar(name: o.recruiters.first?.displayName ?? o.displayCompany, size: 26)
                                         VStack(alignment: .leading, spacing: 1) {
-                                            Text("\(o.displayCompany) — \(o.displayTitle)").lineLimit(1)
+                                            Text(o.headline).lineLimit(1)
                                             Text("\(reason) · \(since.formatted(.relative(presentation: .named)))")
                                                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                         }
@@ -80,7 +78,7 @@ struct DashboardView: View {
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text("\(i.company) — \(i.title)").lineLimit(1)
                                             Text(i.meeting.start.formatted(date: .omitted, time: .shortened)
-                                                 + (i.round.map { " · Round \($0)" } ?? "") + (i.meeting.platform.map { " · \($0)" } ?? ""))
+                                                 + (i.round.map { " · Round \($0)" } ?? "") + i.meeting.platformSuffix)
                                                 .font(.caption).foregroundStyle(.secondary)
                                         }
                                         Spacer()
@@ -261,7 +259,7 @@ struct PipelineCard: View {
                 Text(o.displayCompany).font(.callout.weight(.semibold)).lineLimit(1)
                     .foregroundStyle(o.company == nil ? .secondary : .primary)
                 Spacer(minLength: 4)
-                if model.followUp[o.id]?.needsFollowUp == true {
+                if model.followUpStatus(for: o).needsFollowUp {
                     Image(systemName: "bell.badge.fill").foregroundStyle(.orange).imageScale(.small)
                 }
                 if o.stageOverride != nil {
@@ -272,7 +270,7 @@ struct PipelineCard: View {
             HStack(spacing: 4) {
                 if let r = o.recruiters.first {
                     Avatar(name: r.displayName, size: 16)
-                    Text(r.name ?? r.displayName).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Text(r.displayName).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 Text(o.lastActivity.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)))

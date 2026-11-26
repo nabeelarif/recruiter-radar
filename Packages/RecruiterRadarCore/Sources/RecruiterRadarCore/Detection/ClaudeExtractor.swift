@@ -43,14 +43,12 @@ public struct ClaudeExtractor: Sendable {
 
         let data: Data
         do {
-            (data, _) = try await retry.run(http, req)
-        } catch let e as HTTPError where e.status == 400 && e.body.contains("output_config") {
-            // Model/API doesn't accept structured outputs: ask for plain JSON; local validation still applies.
-            req.httpBody = try Self.requestBody(model: model, prompt: prompt, correction: correction, structured: false)
             do {
                 (data, _) = try await retry.run(http, req)
-            } catch let e as HTTPError {
-                throw ExtractionError.api(status: e.status, message: Self.apiMessage(e.body))
+            } catch let e as HTTPError where e.status == 400 && e.body.contains("output_config") {
+                // Model/API doesn't accept structured outputs: ask for plain JSON; local validation still applies.
+                req.httpBody = try Self.requestBody(model: model, prompt: prompt, correction: correction, structured: false)
+                (data, _) = try await retry.run(http, req)
             }
         } catch let e as HTTPError {
             throw ExtractionError.api(status: e.status, message: Self.apiMessage(e.body))

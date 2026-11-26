@@ -8,9 +8,7 @@ extension ClaudeExtractor: EmailExtracting {}
 public struct PipelineProgress: Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
         case filtering
-        case downloading(done: Int, total: Int)
         case analyzing(done: Int, total: Int)
-        case finished(PipelineSummary)
     }
     public let account: String
     public let phase: Phase
@@ -23,7 +21,6 @@ public struct PipelineSummary: Equatable, Sendable {
     public var jobRelated = 0
     public var failed = 0
     public var backfilledMessages = 0
-    public var newJobMessages: [ExtractedMessage] = []
 }
 
 /// Pre-filter → full-body fetch (candidates only) → Claude extraction → cache. Idempotent: every message is processed once.
@@ -55,21 +52,23 @@ public actor ExtractionPipeline {
         report(.filtering)
         var jobThreads = try await store.jobThreadIDs(account: account)
         let unprocessed = try await store.unprocessedMessages(account: account)
+        // Verdicts are saved in batches: one transaction per message is slow on a big first sync.
+        var verdicts: [(message: EmailMessage, result: PrefilterResult)] = []
         for m in unprocessed {
             let result = PreFilter.evaluate(m, jobThreads: jobThreads)
-            try await store.recordPrefilter(m, result: result)
+            verdicts.append((m, result))
+            if verdicts.count == 200 {
+                try await store.recordPrefilters(verdicts)
+                verdicts.removeAll(keepingCapacity: true)
+            }
             summary.screened += 1
             if result.isCandidate { summary.candidates += 1; jobThreads.insert(m.threadId) }
         }
+        try await store.recordPrefilters(verdicts)
 
         // 2+3. Download full bodies and extract, a few at a time.
         let pending = try await store.pendingExtraction(account: account, maxAttempts: Self.maxAttempts)
         let client = makeClient(account)
-        guard !pending.isEmpty else {
-            try await backfillThreads(account: account, client: client, summary: &summary)
-            report(.finished(summary))
-            return summary
-        }
         let extractor = self.extractor
         let total = pending.count
         var done = 0
@@ -106,10 +105,7 @@ public actor ExtractionPipeline {
                     try await store.upsert([message])   // persist the downloaded body
                     try await store.recordExtraction(account: account, id: message.id, extraction: extraction, model: model)
                     summary.analyzed += 1
-                    if extraction.isJobRelated {
-                        summary.jobRelated += 1
-                        summary.newJobMessages.append(ExtractedMessage(message: message, extraction: extraction))
-                    }
+                    if extraction.isJobRelated { summary.jobRelated += 1 }
                 case .failure(let error):
                     summary.failed += 1
                     try await store.recordExtractionFailure(account: account, id: message.id, error: error.localizedDescription)
@@ -119,7 +115,6 @@ public actor ExtractionPipeline {
             }
         }
         try await backfillThreads(account: account, client: client, summary: &summary)
-        report(.finished(summary))
         return summary
     }
 
@@ -130,7 +125,7 @@ public actor ExtractionPipeline {
         for id in threads {
             let thread = try await client.thread(id: id, format: .metadata)
             let messages = (thread.messages ?? []).map { EmailMessage(gmail: $0, account: account) }
-                .filter { !$0.labelIds.contains("SPAM") && !$0.labelIds.contains("TRASH") && !$0.labelIds.contains("DRAFT") }
+                .filter { !$0.isDiscarded }
             summary.backfilledMessages += try await store.upsert(messages)
             try await store.markThreadBackfilled(account: account, threadID: id)
         }

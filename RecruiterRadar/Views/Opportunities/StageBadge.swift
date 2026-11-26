@@ -20,11 +20,35 @@ extension Stage {
 struct StageBadge: View {
     let stage: Stage
     var body: some View {
-        Text(stage.title)
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(stage.color.opacity(0.18), in: Capsule())
-            .foregroundStyle(stage.color)
-            .lineLimit(1)
+        TintedBadge(text: stage.title, color: stage.color)
+    }
+}
+
+/// What a single email did. Its colours are deliberately not `Stage.color` (e.g. shared job details are blue here).
+struct EventBadge: View {
+    let type: EventType
+    var round: Int? = nil
+
+    var body: some View {
+        TintedBadge(text: label, color: color, weight: .medium)
+    }
+
+    private var label: String {
+        if let round, [.interviewScheduled, .interviewCompleted].contains(type) {
+            return type == .interviewScheduled ? "Interview \(round) scheduled" : "Interview \(round) done"
+        }
+        return type.title
+    }
+
+    private var color: Color {
+        switch type {
+        case .initialOutreach, .jobDetailsShared: .blue
+        case .rtrRequested, .rtrSigned: .purple
+        case .submittedToClient: .teal
+        case .interviewScheduled, .interviewCompleted: .orange
+        case .offer: .green
+        case .rejection: .red
+        case .other: .gray
+        }
     }
 }

@@ -8,6 +8,7 @@ public enum FollowUpStatus: Equatable, Hashable, Sendable {
 
     public var needsFollowUp: Bool { if case .needsFollowUp = self { return true }; return false }
     public var isGoneQuiet: Bool { if case .goneQuiet = self { return true }; return false }
+    public var waitingSince: Date? { if case .needsFollowUp(let since, _, _) = self { return since }; return nil }
 }
 
 public struct UpcomingInterview: Identifiable, Hashable, Sendable {

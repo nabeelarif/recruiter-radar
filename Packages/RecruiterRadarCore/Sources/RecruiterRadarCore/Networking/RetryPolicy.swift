@@ -27,10 +27,7 @@ public struct RetryPolicy: Sendable {
     public static func isRetryable(status: Int, body: String) -> Bool {
         switch status {
         case 429, 500, 502, 503, 504, 529: return true   // 529 = Anthropic overloaded
-        case 403:
-            let reason = HTTPError(status: status, body: body).googleReason ?? ""
-            return ["rateLimitExceeded", "userRateLimitExceeded", "RESOURCE_EXHAUSTED"].contains(reason)
-        default: return false
+        default: return HTTPError(status: status, body: body).isRateLimit   // Google also signals this with a 403
         }
     }
 

@@ -37,10 +37,7 @@ public actor RadarStore {
     public func upsert(_ messages: [EmailMessage]) throws -> Int {
         var inserted = 0
         for m in messages {
-            let key = MessageRecord.key(account: m.account, id: m.id)
-            var d = FetchDescriptor<MessageRecord>(predicate: #Predicate { $0.key == key })
-            d.fetchLimit = 1
-            if let existing = try modelContext.fetch(d).first {
+            if let existing = try messageRecord(account: m.account, id: m.id) {
                 existing.update(from: m)
             } else {
                 modelContext.insert(MessageRecord(m))
@@ -52,20 +49,24 @@ public actor RadarStore {
     }
 
     public func message(account: String, id: String) throws -> EmailMessage? {
-        let key = MessageRecord.key(account: account, id: id)
-        var d = FetchDescriptor<MessageRecord>(predicate: #Predicate { $0.key == key })
-        d.fetchLimit = 1
-        return try modelContext.fetch(d).first?.message
+        try messageRecord(account: account, id: id)?.message
     }
 
-    public func messages(account: String? = nil, limit: Int? = nil) throws -> [EmailMessage] {
-        var d: FetchDescriptor<MessageRecord>
-        if let account {
-            d = FetchDescriptor(predicate: #Predicate { $0.account == account }, sortBy: [SortDescriptor(\.date, order: .reverse)])
-        } else {
-            d = FetchDescriptor(sortBy: [SortDescriptor(\.date, order: .reverse)])
-        }
-        if let limit { d.fetchLimit = limit }
+    private func messageRecord(account: String, id: String) throws -> MessageRecord? {
+        let key = MessageRecord.key(account: account, id: id)
+        return try first(#Predicate<MessageRecord> { $0.key == key })
+    }
+
+    private func first<T: PersistentModel>(_ predicate: Predicate<T>) throws -> T? {
+        var d = FetchDescriptor<T>(predicate: predicate)
+        d.fetchLimit = 1
+        return try modelContext.fetch(d).first
+    }
+
+    /// Newest first.
+    public func messages(account: String) throws -> [EmailMessage] {
+        let d = FetchDescriptor<MessageRecord>(predicate: #Predicate { $0.account == account },
+                                               sortBy: [SortDescriptor(\.date, order: .reverse)])
         return try modelContext.fetch(d).map(\.message)
     }
 
@@ -77,12 +78,14 @@ public actor RadarStore {
     }
 
     public func knownIDs(account: String) throws -> Set<String> {
-        let d = FetchDescriptor<MessageRecord>(predicate: #Predicate { $0.account == account })
+        var d = FetchDescriptor<MessageRecord>(predicate: #Predicate { $0.account == account })
+        d.propertiesToFetch = [\.gmailID]   // don't load bodies just to list ids
         return Set(try modelContext.fetch(d).map(\.gmailID))
     }
 
     public func knownThreadIDs(account: String) throws -> Set<String> {
-        let d = FetchDescriptor<MessageRecord>(predicate: #Predicate { $0.account == account })
+        var d = FetchDescriptor<MessageRecord>(predicate: #Predicate { $0.account == account })
+        d.propertiesToFetch = [\.threadID]
         return Set(try modelContext.fetch(d).map(\.threadID))
     }
 
@@ -116,24 +119,24 @@ public actor RadarStore {
     }
 
     private func syncRecord(_ account: String) throws -> SyncStateRecord? {
-        var d = FetchDescriptor<SyncStateRecord>(predicate: #Predicate { $0.account == account })
-        d.fetchLimit = 1
-        return try modelContext.fetch(d).first
+        try first(#Predicate<SyncStateRecord> { $0.account == account })
     }
 
     // MARK: Processing cache
 
     private func processingRecord(account: String, id: String) throws -> ProcessingRecord? {
         let key = MessageRecord.key(account: account, id: id)
-        var d = FetchDescriptor<ProcessingRecord>(predicate: #Predicate { $0.key == key })
-        d.fetchLimit = 1
-        return try modelContext.fetch(d).first
+        return try first(#Predicate<ProcessingRecord> { $0.key == key })
+    }
+
+    private func extraction(_ r: ProcessingRecord) -> Extraction? {
+        r.extractionJSON.flatMap { try? JSONDecoder().decode(Extraction.self, from: $0) }
     }
 
     private func state(_ r: ProcessingRecord) -> ProcessingState {
         ProcessingState(account: r.account, gmailID: r.gmailID, threadID: r.threadID, prefilterVersion: r.prefilterVersion,
                         prefilterPassed: r.prefilterPassed, prefilterScore: r.prefilterScore, prefilterReasons: r.prefilterReasons,
-                        extraction: r.extractionJSON.flatMap { try? JSONDecoder().decode(Extraction.self, from: $0) },
+                        extraction: extraction(r),
                         model: r.model, extractedAt: r.extractedAt, lastError: r.lastError, attempts: r.attempts)
     }
 
@@ -146,7 +149,13 @@ public actor RadarStore {
         let d = FetchDescriptor<ProcessingRecord>(predicate: #Predicate { $0.account == account })
         let current = PreFilter.version
         let done = Set(try modelContext.fetch(d).filter { $0.prefilterVersion == current || $0.extractionJSON != nil }.map(\.gmailID))
-        return try messages(account: account).filter { !done.contains($0.id) }.sorted { $0.date < $1.date }
+        return try messagesOldestFirst(account: account) { !done.contains($0) }
+    }
+
+    /// Filters on the record before converting, so skipped rows cost no `EmailMessage` copies.
+    private func messagesOldestFirst(account: String, where include: (_ gmailID: String) -> Bool) throws -> [EmailMessage] {
+        let d = FetchDescriptor<MessageRecord>(predicate: #Predicate { $0.account == account }, sortBy: [SortDescriptor(\.date)])
+        return try modelContext.fetch(d).filter { include($0.gmailID) }.map(\.message)
     }
 
     /// Candidates still waiting for (or retrying) extraction.
@@ -155,17 +164,25 @@ public actor RadarStore {
             $0.account == account && $0.prefilterPassed && $0.extractionJSON == nil && $0.attempts < maxAttempts
         })
         let ids = Set(try modelContext.fetch(d).map(\.gmailID))
-        return try messages(account: account).filter { ids.contains($0.id) }.sorted { $0.date < $1.date }
+        guard !ids.isEmpty else { return [] }
+        return try messagesOldestFirst(account: account) { ids.contains($0) }
     }
 
     public func recordPrefilter(_ m: EmailMessage, result: PrefilterResult) throws {
-        if let r = try processingRecord(account: m.account, id: m.id) {
-            r.prefilterVersion = PreFilter.version
-            r.prefilterPassed = result.isCandidate || r.prefilterPassed && r.extractionJSON != nil
-            r.prefilterScore = result.score
-            r.prefilterReasons = result.reasons
-        } else {
-            modelContext.insert(ProcessingRecord(account: m.account, gmailID: m.id, threadID: m.threadId, prefilter: result))
+        try recordPrefilters([(m, result)])
+    }
+
+    /// Records many verdicts in one save.
+    public func recordPrefilters(_ verdicts: [(message: EmailMessage, result: PrefilterResult)]) throws {
+        for (m, result) in verdicts {
+            if let r = try processingRecord(account: m.account, id: m.id) {
+                r.prefilterVersion = PreFilter.version
+                r.prefilterPassed = result.isCandidate || r.prefilterPassed && r.extractionJSON != nil
+                r.prefilterScore = result.score
+                r.prefilterReasons = result.reasons
+            } else {
+                modelContext.insert(ProcessingRecord(account: m.account, gmailID: m.id, threadID: m.threadId, prefilter: result))
+            }
         }
         try modelContext.save()
     }
@@ -194,50 +211,31 @@ public actor RadarStore {
         return Set(try modelContext.fetch(d).map(\.threadID))
     }
 
-    public func jobRelatedMessages(account: String? = nil) throws -> [ExtractedMessage] {
-        let d: FetchDescriptor<ProcessingRecord>
-        if let account {
-            d = FetchDescriptor(predicate: #Predicate { $0.account == account && $0.isJobRelated == true })
-        } else {
-            d = FetchDescriptor(predicate: #Predicate { $0.isJobRelated == true })
-        }
-        return try modelContext.fetch(d).compactMap { r in
-            guard let data = r.extractionJSON, let e = try? JSONDecoder().decode(Extraction.self, from: data),
-                  let m = try message(account: r.account, id: r.gmailID) else { return nil }
-            return ExtractedMessage(message: m, extraction: e)
-        }.sorted { $0.message.date > $1.message.date }
-    }
-
-    public struct ProcessingStats: Equatable, Sendable {
-        public var total = 0, candidates = 0, extracted = 0, jobRelated = 0, failed = 0
-        public init() {}
-    }
-
-    public func processingStats(account: String) throws -> ProcessingStats {
-        let d = FetchDescriptor<ProcessingRecord>(predicate: #Predicate { $0.account == account })
-        let rs = try modelContext.fetch(d)
-        var s = ProcessingStats()
-        s.total = try messageCount(account: account)
-        s.candidates = rs.filter(\.prefilterPassed).count
-        s.extracted = rs.filter { $0.extractionJSON != nil }.count
-        s.jobRelated = rs.filter { $0.isJobRelated == true }.count
-        s.failed = rs.filter { $0.extractionJSON == nil && $0.lastError != nil }.count
-        return s
+    /// Newest first.
+    public func jobRelatedMessages() throws -> [ExtractedMessage] {
+        try opportunityItems()
+            .compactMap { item in item.extraction.map { ExtractedMessage(message: item.message, extraction: $0) } }
+            .sorted { $0.message.date > $1.message.date }
     }
 
     // MARK: Opportunities input
 
     /// Job emails with extractions, plus every other stored message in the same threads (my replies etc.).
     public func opportunityItems() throws -> [OpportunityBuilder.Item] {
-        let jobs = try jobRelatedMessages()
-        var items = jobs.map { OpportunityBuilder.Item(message: $0.message, extraction: $0.extraction) }
-        let jobKeys = Set(jobs.map { MessageRecord.key(account: $0.message.account, id: $0.message.id) })
-        let threads = Set(jobs.map { "\($0.message.account)|\($0.message.threadId)" })
+        let d = FetchDescriptor<ProcessingRecord>(predicate: #Predicate { $0.isJobRelated == true })
+        // `ProcessingRecord.key` and `MessageRecord.key` match, so join in memory instead of fetching per email.
+        var extractions: [String: Extraction] = [:]
+        for r in try modelContext.fetch(d) { extractions[r.key] = extraction(r) }
+        guard !extractions.isEmpty else { return [] }
+
         let all = try modelContext.fetch(FetchDescriptor<MessageRecord>())
-        for r in all where threads.contains("\(r.account)|\(r.threadID)") && !jobKeys.contains(r.key) {
-            items.append(OpportunityBuilder.Item(message: r.message, extraction: nil))
+        func thread(_ r: MessageRecord) -> String { TimelineEvent.threadKey(account: r.account, threadID: r.threadID) }
+        let jobThreads = Set(all.filter { extractions[$0.key] != nil }.map(thread))
+        return all.compactMap { r in
+            let e = extractions[r.key]
+            guard e != nil || jobThreads.contains(thread(r)) else { return nil }
+            return OpportunityBuilder.Item(message: r.message, extraction: e)
         }
-        return items
     }
 
     // MARK: Thread backfill
@@ -245,14 +243,14 @@ public actor RadarStore {
     public func threadsNeedingBackfill(account: String) throws -> [String] {
         let jobThreads = try jobThreadIDs(account: account)
         let done = Set(try modelContext.fetch(FetchDescriptor<ThreadBackfillRecord>()).map(\.key))
-        return jobThreads.filter { !done.contains("\(account)|\($0)") }.sorted()
+        return jobThreads.filter { !done.contains(TimelineEvent.threadKey(account: account, threadID: $0)) }.sorted()
     }
 
     public func markThreadBackfilled(account: String, threadID: String, at date: Date = .now) throws {
-        let key = "\(account)|\(threadID)"
-        var d = FetchDescriptor<ThreadBackfillRecord>(predicate: #Predicate { $0.key == key })
-        d.fetchLimit = 1
-        if try modelContext.fetch(d).isEmpty { modelContext.insert(ThreadBackfillRecord(key: key, fetchedAt: date)) }
+        let key = TimelineEvent.threadKey(account: account, threadID: threadID)
+        if try first(#Predicate<ThreadBackfillRecord> { $0.key == key }) == nil {
+            modelContext.insert(ThreadBackfillRecord(key: key, fetchedAt: date))
+        }
         try modelContext.save()
     }
 
@@ -276,10 +274,8 @@ public actor RadarStore {
     }
 
     private func putDecision(kind: String, subject: String, value: String, date: Date) throws {
-        let key = "\(kind)|\(subject)"
-        var d = FetchDescriptor<UserDecisionRecord>(predicate: #Predicate { $0.key == key })
-        d.fetchLimit = 1
-        if let r = try modelContext.fetch(d).first {
+        let key = UserDecisionRecord.key(kind: kind, subject: subject)
+        if let r = try first(#Predicate<UserDecisionRecord> { $0.key == key }) {
             r.value = value; r.date = date
         } else {
             modelContext.insert(UserDecisionRecord(kind: kind, subject: subject, value: value, date: date))
@@ -288,7 +284,7 @@ public actor RadarStore {
     }
 
     private func removeDecision(kind: String, subject: String) throws {
-        let key = "\(kind)|\(subject)"
+        let key = UserDecisionRecord.key(kind: kind, subject: subject)
         try modelContext.delete(model: UserDecisionRecord.self, where: #Predicate { $0.key == key })
         try modelContext.save()
     }

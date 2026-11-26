@@ -16,10 +16,12 @@ public enum DuplicateDetector {
 
     public static func groups(_ opps: [Opportunity], decisions: OpportunityDecisions = .init()) -> [DuplicateGroup] {
         var edges: [(Int, Int, Double, [String])] = []
+        let features = opps.map(Features.init)
         for i in opps.indices {
             for j in opps.indices where j > i {
-                guard !isMarkedDifferent(opps[i], opps[j], decisions),
-                      let (score, why) = pairScore(opps[i], opps[j]), score >= threshold else { continue }
+                // Score first: most pairs fail it cheaply, so few need the "marked different" key sets.
+                guard let (score, why) = pairScore(opps[i], opps[j], features[i], features[j]), score >= threshold,
+                      !isMarkedDifferent(opps[i], opps[j], decisions) else { continue }
                 edges.append((i, j, score, why))
             }
         }
@@ -60,10 +62,25 @@ public enum DuplicateDetector {
 
     /// Confidence (0–1) that two opportunities are the same job, with human-readable reasons.
     public static func pairScore(_ a: Opportunity, _ b: Opportunity) -> (Double, [String])? {
+        pairScore(a, b, Features(a), Features(b))
+    }
+
+    /// Per-opportunity values every pairing needs, so `groups` derives them once rather than once per pair.
+    private struct Features {
+        let recruiterIdentities: Set<String>
+        let titleTokens: Set<String>?
+
+        init(_ o: Opportunity) {
+            recruiterIdentities = o.recruiterIdentities
+            titleTokens = o.title.map(Similarity.titleTokens)
+        }
+    }
+
+    private static func pairScore(_ a: Opportunity, _ b: Opportunity, _ fa: Features, _ fb: Features) -> (Double, [String])? {
         // The same recruiter pitching twice is handled by linking; separate opportunities there are separate roles.
-        guard a.recruiterIdentities.isDisjoint(with: b.recruiterIdentities) || a.recruiters.isEmpty || b.recruiters.isEmpty else { return nil }
-        guard let ta = a.title, let tb = b.title else { return nil }
-        let titleSim = Similarity.title(ta, tb)
+        guard fa.recruiterIdentities.isDisjoint(with: fb.recruiterIdentities) || a.recruiters.isEmpty || b.recruiters.isEmpty else { return nil }
+        guard let ta = fa.titleTokens, let tb = fb.titleTokens else { return nil }
+        let titleSim = Similarity.title(tokens: ta, tb)
         guard titleSim >= 0.5 else { return nil }
         let loc = Similarity.location(a.location, b.location)
         guard loc > 0 || (a.workMode == .remote && b.workMode == .remote) else { return nil }

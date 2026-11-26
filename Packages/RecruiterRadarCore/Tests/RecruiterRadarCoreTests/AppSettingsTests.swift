@@ -90,39 +90,40 @@ struct GmailAccountConfigTests {
 
 @Suite("Settings stores")
 struct SettingsStoreTests {
-    @Test func userDefaultsStoreRoundTrips() throws {
+    /// Runs `body` against a throwaway defaults suite.
+    private func withTemporaryStore(_ body: (UserDefaultsSettingsStore) throws -> Void) throws {
         let suite = "rr.tests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let store = UserDefaultsSettingsStore(defaults: defaults)
+        try body(UserDefaultsSettingsStore(defaults: defaults))
+    }
 
-        #expect(store.load() == AppSettings())   // empty → defaults
-        var s = AppSettings()
-        s.lookbackMonths = 3
-        s.accounts = [GmailAccountConfig(email: "b@gmail.com")]
-        try store.save(s)
-        #expect(store.load() == s)
+    @Test func userDefaultsStoreRoundTrips() throws {
+        try withTemporaryStore { store in
+            #expect(store.load() == AppSettings())   // empty → defaults
+            var s = AppSettings()
+            s.lookbackMonths = 3
+            s.accounts = [GmailAccountConfig(email: "b@gmail.com")]
+            try store.save(s)
+            #expect(store.load() == s)
+        }
     }
 
     @Test func storeSavesValidatedSettings() throws {
-        let suite = "rr.tests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let store = UserDefaultsSettingsStore(defaults: defaults)
-        var s = AppSettings()
-        s.lookbackMonths = 99
-        try store.save(s)
-        #expect(store.load().lookbackMonths == 12)
+        try withTemporaryStore { store in
+            var s = AppSettings()
+            s.lookbackMonths = 99
+            try store.save(s)
+            #expect(store.load().lookbackMonths == 12)
+        }
     }
 
     @Test func resetClearsStoredSettings() throws {
-        let suite = "rr.tests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let store = UserDefaultsSettingsStore(defaults: defaults)
-        var s = AppSettings(); s.lookbackMonths = 6
-        try store.save(s)
-        store.reset()
-        #expect(store.load() == AppSettings())
+        try withTemporaryStore { store in
+            var s = AppSettings(); s.lookbackMonths = 6
+            try store.save(s)
+            store.reset()
+            #expect(store.load() == AppSettings())
+        }
     }
 }

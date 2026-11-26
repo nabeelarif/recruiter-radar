@@ -69,19 +69,21 @@ public struct GmailClient: Sendable {
     }
 
     public func message(id: String, format: GmailMessageFormat = .metadata) async throws -> GmailMessage {
-        var items = [URLQueryItem(name: "format", value: format.rawValue)]
-        if format == .metadata {
-            items += Self.metadataHeaders.map { URLQueryItem(name: "metadataHeaders", value: $0) }
-        }
-        return try await get("messages/\(id)", items, cost: format == .metadata ? GmailCost.messagesGetMetadata : GmailCost.messagesGetFull)
+        try await get("messages/\(id)", Self.formatItems(format),
+                      cost: format == .metadata ? GmailCost.messagesGetMetadata : GmailCost.messagesGetFull)
     }
 
     public func thread(id: String, format: GmailMessageFormat = .metadata) async throws -> GmailThread {
+        try await get("threads/\(id)", Self.formatItems(format),
+                      cost: format == .metadata ? GmailCost.threadsGetMetadata : GmailCost.threadsGetFull)
+    }
+
+    private static func formatItems(_ format: GmailMessageFormat) -> [URLQueryItem] {
         var items = [URLQueryItem(name: "format", value: format.rawValue)]
         if format == .metadata {
-            items += Self.metadataHeaders.map { URLQueryItem(name: "metadataHeaders", value: $0) }
+            items += metadataHeaders.map { URLQueryItem(name: "metadataHeaders", value: $0) }
         }
-        return try await get("threads/\(id)", items, cost: format == .metadata ? GmailCost.threadsGetMetadata : GmailCost.threadsGetFull)
+        return items
     }
 
     /// Returns message refs added since `startHistoryId` and the newest history id.

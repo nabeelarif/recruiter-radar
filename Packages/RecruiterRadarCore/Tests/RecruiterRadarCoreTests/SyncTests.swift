@@ -56,8 +56,7 @@ struct SyncEngineTests {
 
     func engine(_ http: MockHTTPClient, _ store: RadarStore) -> SyncEngine {
         let now = self.now
-        return SyncEngine(store: store, makeClient: { GmailClient(account: $0, http: http, tokens: StaticTokenSource("t"), retry: noSleepRetry) },
-                          now: { now }, concurrency: 3)
+        return SyncEngine(store: store, makeClient: http.gmailClients, now: { now }, concurrency: 3)
     }
 
     func serveMessages(_ http: MockHTTPClient, _ messages: [String: String]) {

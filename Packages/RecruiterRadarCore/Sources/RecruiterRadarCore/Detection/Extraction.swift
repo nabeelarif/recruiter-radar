@@ -41,12 +41,14 @@ public struct Meeting: Codable, Equatable, Hashable, Sendable {
     public init(start: Date, end: Date? = nil, platform: String? = nil, joinURL: String? = nil) {
         self.start = start; self.end = end; self.platform = platform; self.joinURL = joinURL
     }
+
+    public var joinLink: URL? { joinURL.flatMap(URL.init(string:)) }
+    /// " · Zoom", or empty when the platform is unknown. For appending to a time or title.
+    public var platformSuffix: String { platform.map { " · \($0)" } ?? "" }
 }
 
 /// Validated output of the Claude extraction step. Stored per message.
 public struct Extraction: Codable, Equatable, Hashable, Sendable {
-    public static let undisclosedClient = "undisclosed client"
-
     public var isJobRelated: Bool
     public var confidence: Double?
     public var recruiterName: String?

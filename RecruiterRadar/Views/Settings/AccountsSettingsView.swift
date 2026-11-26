@@ -90,12 +90,11 @@ private struct AccountRow: View {
     }
 
     private func applyLabels() {
-        account.labels = GmailAccountConfig(email: account.email, labels: labelsText.split(separator: ",").map(String.init)).labels
+        account.labels = GmailAccountConfig.clean(labelsText.split(separator: ",").map(String.init))
         labelsText = account.labels.joined(separator: ", ")
     }
 
     private func applyQuery() {
-        let q = queryText.trimmingCharacters(in: .whitespacesAndNewlines)
-        account.extraQuery = q.isEmpty ? nil : q
+        account.extraQuery = GmailAccountConfig.cleanQuery(queryText)
     }
 }

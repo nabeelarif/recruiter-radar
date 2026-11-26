@@ -19,6 +19,23 @@ struct Chip: View {
     }
 }
 
+/// Coloured status capsule (stage, email event, duplicate confidence).
+struct TintedBadge: View {
+    let text: String
+    let color: Color
+    var weight: Font.Weight = .semibold
+    var lineLimit: Int? = 1
+
+    var body: some View {
+        Text(text)
+            .font(.caption.weight(weight))
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(color.opacity(0.18), in: Capsule())
+            .foregroundStyle(color)
+            .lineLimit(lineLimit)
+    }
+}
+
 /// Initials avatar with a stable colour per person.
 struct Avatar: View {
     let name: String

@@ -106,8 +106,8 @@ public enum OpportunityBuilder {
             changed = false
             guardCount += 1
             for (from, into) in merges {
-                guard let src = opps.firstIndex(where: { $0.messageKeys.contains(from) }),
-                      let dst = opps.firstIndex(where: { $0.messageKeys.contains(into) }), src != dst else { continue }
+                guard let src = opps.firstIndex(where: { $0.contains(messageKey: from) }),
+                      let dst = opps.firstIndex(where: { $0.contains(messageKey: into) }), src != dst else { continue }
                 let moved = opps[src]
                 for ev in moved.events {
                     if let e = ev.extraction, e.isJobRelated, !ev.isFromMe { absorb(&opps[dst], ev, e) } else { opps[dst].events.append(ev) }
@@ -124,7 +124,7 @@ public enum OpportunityMatcher {
     public static func recruiter(_ ev: TimelineEvent, _ e: Extraction) -> Recruiter? {
         let fromDomain = ev.message.from.domain
         let viaPlatform = fromDomain.hasSuffix("linkedin.com") || fromDomain.hasSuffix("google.com")
-            || PreFilter.atsDomains.contains { fromDomain == $0 || fromDomain.hasSuffix("." + $0) }
+            || PreFilter.isATSDomain(fromDomain)
         var email = e.recruiterEmail ?? (viaPlatform ? nil : ev.message.from.email)
         if let e = email, isAutomated(e) { email = nil }
         var name = e.recruiterName ?? (viaPlatform ? nil : ev.message.from.name)
@@ -152,9 +152,11 @@ public enum OpportunityMatcher {
             let sameRecruiter = r.map { rec in
                 o.recruiterIdentities.contains(rec.identity) || o.recruiters.contains { Recruiter.sameName($0.name, rec.name) }
             } ?? false
-            let titleSim = zip2(e.jobTitle, o.title).map(Similarity.title) ?? 0
             let companySim = zip2(e.company, o.company).map(Similarity.company)
             let companyCompatible = companySim.map { $0 >= 0.6 } ?? true   // unknown/undisclosed on either side
+            // Titles only matter to the rules below in these two cases, so skip comparing them otherwise.
+            let titleMatters = (sameRecruiter && companyCompatible) || (companySim ?? 0) >= 0.8
+            let titleSim = titleMatters ? zip2(e.jobTitle, o.title).map(Similarity.title) ?? 0 : 0
 
             var score: Double?
             if sameRecruiter, titleSim >= 0.6, companyCompatible {

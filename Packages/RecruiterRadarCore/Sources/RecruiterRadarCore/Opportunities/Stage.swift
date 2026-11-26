@@ -10,7 +10,10 @@ public enum Stage: String, Codable, CaseIterable, Sendable, Hashable {
 
     /// Progress order; terminal stages sit outside it.
     public var rank: Int { Stage.pipeline.firstIndex(of: self) ?? -1 }
+    /// Explicitly over. A "gone quiet" opportunity can still come back, so it doesn't count here.
     public var isClosed: Bool { [.rejected, .withdrawn].contains(self) }
+    /// Still in play: what "open" means in lists, badges and the dashboard.
+    public var isActive: Bool { !Stage.closed.contains(self) }
 
     public var title: String {
         switch self {

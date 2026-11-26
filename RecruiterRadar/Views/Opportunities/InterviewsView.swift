@@ -9,7 +9,7 @@ struct InterviewsView: View {
     private var byDay: [(day: Date, items: [UpcomingInterview])] {
         let cal = Calendar.current
         let groups = Dictionary(grouping: model.upcomingInterviews) { cal.startOfDay(for: $0.meeting.start) }
-        return groups.keys.sorted().map { ($0, groups[$0]!.sorted { $0.meeting.start < $1.meeting.start }) }
+        return groups.keys.sorted().map { ($0, groups[$0]!) }   // `upcomingInterviews` is already in start order
     }
 
     var body: some View {
@@ -31,7 +31,7 @@ struct InterviewsView: View {
                                 }
                                 Spacer()
                                 if let r = i.round { Chip(text: "Round \(r)", tint: .orange) }
-                                if let url = i.meeting.joinURL.flatMap(URL.init(string:)) {
+                                if let url = i.meeting.joinLink {
                                     Link("Join", destination: url).buttonStyle(.bordered).controlSize(.small)
                                 }
                             }

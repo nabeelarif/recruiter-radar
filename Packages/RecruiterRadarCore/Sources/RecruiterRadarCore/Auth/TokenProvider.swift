@@ -54,7 +54,7 @@ public actor TokenProvider: AccessTokenSource {
             throw err
         }
         let token = try JSONDecoder().decode(TokenResponse.self, from: data)
-        cache[account] = (token.accessToken, now().addingTimeInterval(TimeInterval(token.expiresIn)))
+        seed(account: account, accessToken: token.accessToken, expiresIn: token.expiresIn)
         return token.accessToken
     }
 }

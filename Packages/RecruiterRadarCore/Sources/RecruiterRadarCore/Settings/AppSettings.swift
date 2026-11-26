@@ -13,8 +13,7 @@ public struct GmailAccountConfig: Codable, Equatable, Hashable, Sendable, Identi
     public init(email: String, labels: [String] = ["INBOX"], extraQuery: String? = nil, isEnabled: Bool = true) {
         self.email = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         self.labels = Self.clean(labels)
-        let q = extraQuery?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.extraQuery = (q?.isEmpty ?? true) ? nil : q
+        self.extraQuery = extraQuery.flatMap(Self.cleanQuery)
         self.isEnabled = isEnabled
     }
 
@@ -28,7 +27,13 @@ public struct GmailAccountConfig: Codable, Equatable, Hashable, Sendable, Identi
         )
     }
 
-    static func clean(_ labels: [String]) -> [String] {
+    /// Trimmed, or nil when blank.
+    public static func cleanQuery(_ query: String) -> String? {
+        query.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+    }
+
+    /// Trimmed, de-duplicated, never empty (falls back to INBOX).
+    public static func clean(_ labels: [String]) -> [String] {
         var seen = Set<String>()
         let cleaned = labels
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -42,7 +47,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public static let defaultClaudeModel = "claude-sonnet-5-5"
     public static let lookbackRange = 1...12
     public static let syncIntervalRange = 5...1440
-    public static let lookbackPresets = [3, 4, 5, 6]
 
     public var lookbackMonths: Int
     /// Minutes between background syncs. 0 = timer off.

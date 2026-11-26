@@ -5,13 +5,8 @@ import RecruiterRadarCore
 enum DemoData {
     static let accounts = ["jane.dev@gmail.com", "jane.contracts@gmail.com"]
 
-    struct Item {
-        let message: EmailMessage
-        let extraction: Extraction?
-    }
-
-    static func items(now: Date = .now) -> [Item] {
-        var out: [Item] = []
+    static func items(now: Date = .now) -> [OpportunityBuilder.Item] {
+        var out: [OpportunityBuilder.Item] = []
         var n = 0
         let cal = Calendar.current
         func day(_ d: Double, _ hour: Double = 10) -> Date {
@@ -21,14 +16,14 @@ enum DemoData {
             n += 1
             let m = EmailMessage(id: "demo-\(n)", threadId: thread, account: accounts[account], from: EmailAddress(parsing: from),
                                  subject: subject, date: at, snippet: snippet, labelIds: ["INBOX"], bodyText: snippet)
-            out.append(Item(message: m, extraction: e))
+            out.append(.init(message: m, extraction: e))
         }
         func me(_ thread: String, _ account: Int = 0, subject: String, snippet: String, at: Date) {
             n += 1
             let m = EmailMessage(id: "demo-\(n)", threadId: thread, account: accounts[account],
                                  from: EmailAddress(name: "Jane Developer", email: accounts[account]),
                                  subject: subject, date: at, snippet: snippet, labelIds: ["SENT"], bodyText: snippet)
-            out.append(Item(message: m, extraction: nil))
+            out.append(.init(message: m, extraction: nil))
         }
         func x(_ type: EventType, _ company: String?, _ title: String, _ name: String, _ email: String, _ agency: String?,
                location: String? = nil, mode: WorkMode = .unknown, pay: String? = nil, round: Int? = nil,

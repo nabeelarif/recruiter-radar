@@ -120,7 +120,7 @@ No redirect URI is needed. Desktop clients accept the loopback address (`http://
 2. Go to **Settings ▸ Billing** and buy some credits. API usage is prepaid and separate from any Claude.ai subscription, and requests fail at a zero balance.
 3. Go to [**Settings ▸ API keys**](https://platform.claude.com/settings/keys) ▸ **Create key**, name it (e.g. "Recruiter Radar") and copy the `sk-ant-…` value. It's only shown once.
 
-**How much will it cost?** Only emails that pass the local pre-filter are sent, and each one is sent once. Its subject, sender, date and a cleaned body of at most about 6,000 characters go to Claude, which returns a short JSON answer. A few hundred recruiter emails is a small, one-time cost, and later syncs only add new mail. The model is configurable in Settings: the default is `claude-sonnet-5-5`, and `claude-haiku-5-5` is cheaper.
+**How much will it cost?** Only emails that pass the local pre-filter are sent, and each one is analysed once. A short, bounded extract of it goes to Claude (see [Privacy](#privacy) for exactly what), which returns a short JSON answer. A few hundred recruiter emails is a small, one-time cost, and later syncs only add new mail. The model is configurable in Settings: the default is `claude-sonnet-5-5`, and `claude-haiku-5-5` is cheaper.
 
 ### 5. Connect everything in the app
 
@@ -159,7 +159,7 @@ The installed-app OAuth flow with PKCE (S256):
 ## Privacy
 
 - All data is stored locally in the app's sandbox container (SwiftData).
-- Only emails that pass the local pre-filter are sent to Claude, as subject, sender, date and a truncated plain-text body.
+- Only emails that pass the local pre-filter are sent to Claude. For each one, that's your account address, the sender's name and address, any different Reply-To address, the date and your time zone, the subject, up to 1,500 characters of any calendar invite, and a cleaned plain-text body (quoted history removed, about 6,000 characters at most).
 - Your own sent mail is never sent to Claude.
 - Removing an account deletes its token and every email fetched from it.
 - **Settings → General → Reset all data** deletes every downloaded email, analysis, note, merge, connected account, token, setting and pending notification. You can also choose to remove the Google OAuth client and Anthropic key. Gmail itself is never modified: the app only has `gmail.readonly`.

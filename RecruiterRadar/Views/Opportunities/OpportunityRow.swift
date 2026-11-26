@@ -8,7 +8,7 @@ struct OpportunityRow: View {
     var body: some View {
         let o = opportunity
         let stage = model.displayStage(o)
-        let status = model.followUp[o.id] ?? .none
+        let status = model.followUpStatus(for: o)
         HStack(alignment: .top, spacing: 10) {
             RoundedRectangle(cornerRadius: 2).fill(stage.color).frame(width: 4)
             VStack(alignment: .leading, spacing: 3) {
@@ -32,7 +32,7 @@ struct OpportunityRow: View {
                         Image(systemName: "calendar.badge.clock").foregroundStyle(.blue).imageScale(.small)
                             .help("Upcoming interview")
                     }
-                    Text(o.recruiters.map { $0.name ?? $0.displayName }.joined(separator: ", "))
+                    Text(o.recruiters.map(\.displayName).joined(separator: ", "))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }

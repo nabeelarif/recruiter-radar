@@ -32,7 +32,6 @@ final class AppModel {
     var lastError: String?
     var accountStatus: [String: AccountStatus] = [:]
     var messageCounts: [String: Int] = [:]
-    var recentMessages: [EmailMessage] = []
     var isSigningIn = false
     private(set) var secretsRevision = 0
 
@@ -53,12 +52,10 @@ final class AppModel {
     @ObservationIgnored private var retryTasks: [String: Task<Void, Never>] = [:]
     /// When an account's sync is paused for Gmail quota, when it resumes.
     var quotaPausedUntil: [String: Date] = [:]
-    var jobMessages: [ExtractedMessage] = []
     var opportunities: [Opportunity] = []
     var followUp: [String: FollowUpStatus] = [:]
     var duplicateGroups: [DuplicateGroup] = []
     var upcomingInterviews: [UpcomingInterview] = []
-    var processingStats: [String: RadarStore.ProcessingStats] = [:]
     @ObservationIgnored private var makeClient: (@Sendable (String) -> GmailClient)?
     @ObservationIgnored private var pipeline: (model: String, pipeline: ExtractionPipeline)?
 
@@ -153,16 +150,16 @@ final class AppModel {
         retryTasks[account.email]?.cancel()
         accountStatus[account.email] = .syncing("Starting…")
         let email = account.email
-        await budgets.budget(for: email).setOnPause { until in
+        await budgets.budget(for: email).setOnPause { [weak self] until in
             Task { @MainActor [weak self] in self?.quotaPaused(email, until: until) }
         }
         do {
             _ = try await engine.sync(account: account, lookbackMonths: settings.lookbackMonths,
-                                      narrowToJobMail: settings.narrowToJobMail) { progress in
+                                      narrowToJobMail: settings.narrowToJobMail) { [weak self] progress in
                 Task { @MainActor [weak self] in self?.apply(progress) }
             }
             accountStatus[email] = .ok(.now)
-            await analyze(email)
+            await extractNewMail(email)
         } catch OAuthError.reauthorizationRequired {
             accountStatus[email] = .needsSignIn
         } catch let error as HTTPError where error.isRateLimit {
@@ -178,28 +175,33 @@ final class AppModel {
     }
 
     private func apply(_ p: SyncProgress) {
-        guard accountStatus[p.account]?.isSyncing == true else { return }
-        if let until = quotaPausedUntil[p.account], until > .now { return }
         switch p.phase {
         case .listing:
-            accountStatus[p.account] = .syncing("Checking for new mail…")
+            showProgress("Checking for new mail…", for: p.account)
         case .fetching(let done, let total):
             // ~20 quota units per message at 5,000 units/min ≈ 250 messages/min.
             let minutesLeft = Int((Double(total - done) / 250).rounded(.up))
             let eta = minutesLeft > 1 ? " · ~\(minutesLeft) min left" : ""
-            accountStatus[p.account] = .syncing("Fetching \(done) of \(total)\(eta)")
-        default:
-            break
+            showProgress("Fetching \(done) of \(total)\(eta)", for: p.account)
         }
+    }
+
+    /// Progress updates arrive asynchronously: drop any that land after the sync ended or during a quota pause.
+    private func showProgress(_ text: String, for account: String) {
+        guard accountStatus[account]?.isSyncing == true else { return }
+        if let until = quotaPausedUntil[account], until > .now { return }
+        accountStatus[account] = .syncing(text)
     }
 
     /// Pre-filter + Claude extraction for anything new in this account.
     func analyze(_ email: String) async {
-        guard let store, let makeClient else { return }
-        guard hasSecret(.anthropicAPIKey) else {
-            await refreshFromStore()
-            return
-        }
+        await extractNewMail(email)
+        await refreshFromStore()
+    }
+
+    /// `analyze` without the refresh, for `sync`, which refreshes once itself at the end.
+    private func extractNewMail(_ email: String) async {
+        guard let store, let makeClient, hasSecret(.anthropicAPIKey) else { return }
         let model = settings.claudeModel
         if pipeline?.model != model {
             let secrets = self.secrets
@@ -208,15 +210,14 @@ final class AppModel {
         }
         guard let pipeline = pipeline?.pipeline else { return }
         accountStatus[email] = .syncing("Screening new mail…")
+        let report: @Sendable (PipelineProgress) -> Void = { [weak self] p in
+            Task { @MainActor [weak self] in self?.apply(p) }
+        }
         do {
-            var summary = try await pipeline.run(account: email) { p in
-                Task { @MainActor [weak self] in self?.apply(p) }
-            }
+            var summary = try await pipeline.run(account: email, progress: report)
             if summary.backfilledMessages > 0 {
                 // Thread backfill found recruiter replies the inbox query missed: screen/analyse them too.
-                summary = try await pipeline.run(account: email) { p in
-                    Task { @MainActor [weak self] in self?.apply(p) }
-                }
+                summary = try await pipeline.run(account: email, progress: report)
             }
             accountStatus[email] = summary.failed > 0
                 ? .error("\(summary.failed) email(s) couldn't be analysed — will retry next sync")
@@ -226,7 +227,6 @@ final class AppModel {
         } catch {
             accountStatus[email] = .error(error.localizedDescription)
         }
-        await refreshFromStore()
     }
 
     func analyzeAll() async {
@@ -234,13 +234,9 @@ final class AppModel {
     }
 
     private func apply(_ p: PipelineProgress) {
-        guard accountStatus[p.account]?.isSyncing == true else { return }
-        if let until = quotaPausedUntil[p.account], until > .now { return }
         switch p.phase {
-        case .filtering: accountStatus[p.account] = .syncing("Screening new mail…")
-        case .downloading(let d, let t): accountStatus[p.account] = .syncing("Downloading \(d) of \(t)…")
-        case .analyzing(let d, let t): accountStatus[p.account] = .syncing("Analyzing \(d) of \(t) with Claude…")
-        case .finished: break
+        case .filtering: showProgress("Screening new mail…", for: p.account)
+        case .analyzing(let d, let t): showProgress("Analyzing \(d) of \(t) with Claude…", for: p.account)
         }
     }
 
@@ -263,16 +259,18 @@ final class AppModel {
         followUp = result.1
         duplicateGroups = result.2
         upcomingInterviews = result.3
-        if settings.notificationsEnabled {
-            await notifications.deliver(opportunities: opportunities, followUp: followUp, interviews: upcomingInterviews)
-        }
+        if settings.notificationsEnabled { await deliverNotifications() }
+    }
+
+    private func deliverNotifications() async {
+        await notifications.deliver(opportunities: opportunities, followUp: followUp, interviews: upcomingInterviews)
     }
 
     private func enableNotifications() async {
         let ok = await notifications.requestAuthorization()
         notificationsDenied = !ok
         if ok {
-            await notifications.deliver(opportunities: opportunities, followUp: followUp, interviews: upcomingInterviews)
+            await deliverNotifications()
         } else {
             settings.notificationsEnabled = false
         }
@@ -301,9 +299,6 @@ final class AppModel {
         quotaPausedUntil = [:]
         pipeline = nil
         messageCounts = [:]
-        processingStats = [:]
-        recentMessages = []
-        jobMessages = []
         opportunities = []
         followUp = [:]
         duplicateGroups = []
@@ -311,13 +306,21 @@ final class AppModel {
         scheduleTimer()
     }
 
+    func followUpStatus(for o: Opportunity) -> FollowUpStatus {
+        followUp[o.id] ?? .none
+    }
+
     func displayStage(_ o: Opportunity) -> Stage {
-        FollowUpRules.displayStage(o, status: followUp[o.id] ?? .none)
+        FollowUpRules.displayStage(o, status: followUpStatus(for: o))
+    }
+
+    var activeOpportunities: [Opportunity] {
+        opportunities.filter { displayStage($0).isActive }
     }
 
     func opportunity(_ id: String?) -> Opportunity? {
         guard let id else { return nil }
-        return opportunities.first { $0.id == id || $0.messageKeys.contains(id) }
+        return opportunities.first { $0.id == id || $0.contains(messageKey: id) }
     }
 
     private func decide(_ change: (RadarStore) async throws -> Void) async {
@@ -379,11 +382,6 @@ final class AppModel {
         var counts: [String: Int] = [:]
         for a in settings.accounts { counts[a.email] = (try? await store.messageCount(account: a.email)) ?? 0 }
         messageCounts = counts
-        recentMessages = (try? await store.messages(limit: 300)) ?? []
-        jobMessages = (try? await store.jobRelatedMessages()) ?? []
-        var stats: [String: RadarStore.ProcessingStats] = [:]
-        for a in settings.accounts { stats[a.email] = try? await store.processingStats(account: a.email) }
-        processingStats = stats
         await rebuildOpportunities()
         for a in settings.accounts where accountStatus[a.email] == nil {
             if let s = try? await store.syncState(account: a.email) {
@@ -443,8 +441,7 @@ final class AppModel {
     }
 
     func hasSecret(_ key: SecretKey) -> Bool {
-        _ = secretsRevision
-        return ((try? secrets.get(key)) ?? nil) != nil
+        secret(key) != nil
     }
 
     func secret(_ key: SecretKey) -> String? {

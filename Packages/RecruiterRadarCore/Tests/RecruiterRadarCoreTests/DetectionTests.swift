@@ -283,8 +283,7 @@ struct ExtractionPipelineTests {
     }
 
     func pipeline(_ store: RadarStore, _ http: MockHTTPClient, _ extractor: StubExtractor) -> ExtractionPipeline {
-        ExtractionPipeline(store: store, makeClient: { GmailClient(account: $0, http: http, tokens: StaticTokenSource("t"), retry: noSleepRetry) },
-                           extractor: extractor, model: "test-model")
+        ExtractionPipeline(store: store, makeClient: http.gmailClients, extractor: extractor, model: "test-model")
     }
 
     @Test func onlyCandidatesAreDownloadedAndSentToClaude() async throws {

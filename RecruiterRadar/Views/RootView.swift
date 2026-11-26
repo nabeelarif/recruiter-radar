@@ -66,7 +66,7 @@ struct RootView: View {
 
     private func badgeCount(_ item: SidebarItem) -> Int {
         switch item {
-        case .all: model.opportunities.filter { let s = model.displayStage($0); return !s.isClosed && s != .goneQuiet }.count
+        case .all: model.activeOpportunities.count
         case .followUp: model.followUp.values.filter(\.needsFollowUp).count
         case .interviews: model.upcomingInterviews.count
         case .duplicates: model.duplicateGroups.count
@@ -91,7 +91,7 @@ struct RootView: View {
                                    description: Text(model.isSyncing ? "Syncing and analysing your mail…" : "Nothing here yet."))
         } else {
             switch item {
-            case .dashboard: DashboardView(sidebar: $sidebarSelection, selection: $opportunitySelection)
+            case .dashboard: DashboardView(sidebar: $sidebarSelection)
             case .all: OpportunityBrowser(filter: .all, selection: $opportunitySelection)
             case .followUp: OpportunityBrowser(filter: .needsFollowUp, selection: $opportunitySelection)
             case .interviews: InterviewsView(selection: $opportunitySelection)

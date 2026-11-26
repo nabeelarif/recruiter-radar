@@ -74,5 +74,5 @@ public struct GmailHistoryList: Decodable, Sendable {
 }
 
 public enum GmailMessageFormat: String, Sendable {
-    case metadata, full, minimal
+    case metadata, full
 }

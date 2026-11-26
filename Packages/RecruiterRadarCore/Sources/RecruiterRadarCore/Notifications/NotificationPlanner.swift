@@ -48,7 +48,7 @@ public enum NotificationPlanner {
             out.append(PlannedNotification(
                 id: id, kind: .interviewTomorrow, opportunityID: i.opportunityID,
                 title: "Interview tomorrow at \(time)",
-                body: "\(i.company) — \(i.title)" + (i.round.map { " · round \($0)" } ?? "") + (i.meeting.platform.map { " · \($0)" } ?? ""),
+                body: "\(i.company) — \(i.title)" + (i.round.map { " · round \($0)" } ?? "") + i.meeting.platformSuffix,
                 deliverAt: now < evening ? evening : outsideQuietHours(now, calendar: calendar)))
         }
         return out

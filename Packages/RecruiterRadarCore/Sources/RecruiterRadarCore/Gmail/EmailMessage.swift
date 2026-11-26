@@ -72,6 +72,8 @@ public struct EmailMessage: Codable, Hashable, Sendable, Identifiable {
 
     public var isFromMe: Bool { labelIds.contains("SENT") || from.email == account }
     public var hasFullBody: Bool { bodyText != nil }
+    /// Spam, binned or unsent: never worth storing.
+    var isDiscarded: Bool { labelIds.contains { ["SPAM", "TRASH", "DRAFT"].contains($0) } }
 
     public var gmailURL: URL {
         var c = URLComponents(string: "https://mail.google.com/mail/")!
