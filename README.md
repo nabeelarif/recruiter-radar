@@ -1,4 +1,6 @@
-# Recruiter Radar
+<p align="center"><img src="docs/app-icon.png" width="160" alt="Recruiter Radar app icon: a radar sweep over an envelope, with blips in the app's stage colours"></p>
+
+<h1 align="center">Recruiter Radar</h1>
 
 A native macOS app (SwiftUI, Swift 6, macOS 14+) that tracks your job search by reading recruiter emails from one or more Gmail accounts. It turns them into a pipeline of opportunities, with stages, follow-up reminders, interview dates and duplicate detection.
 
@@ -54,6 +56,7 @@ Packages/RecruiterRadarCore/  All logic + tests
   Notifications/ NotificationPlanner
   Tests/…/Fixtures  fixture emails (LinkedIn InMail + job alert, calendar invite, Teams invite, re-pitch, RTR, rejection, noise…) and Claude responses
 Config/                       Entitlements (App Sandbox, outgoing network, loopback listener for OAuth)
+docs/                         Screenshots and AppIcon.svg (icon source; regenerate sizes with `rsvg-convert -w <px> docs/AppIcon.svg`)
 scripts/                      Build/test helpers used by run.command
 ```
 
