@@ -1,0 +1,7 @@
+DB="$HOME/Library/Containers/com.nabeelarifcodes.RecruiterRadar/Data/Library/Application Support/RecruiterRadar/Radar.store"
+ls -la "$DB"
+sqlite3 "$DB" ".tables"
+echo "--- processing errors (grouped)"
+sqlite3 "$DB" "SELECT ZACCOUNT, substr(ZLASTERROR,1,300) AS err, COUNT(*), MAX(ZATTEMPTS) FROM ZPROCESSINGRECORD WHERE ZEXTRACTIONJSON IS NULL AND ZLASTERROR IS NOT NULL GROUP BY ZACCOUNT, err ORDER BY 3 DESC LIMIT 20;"
+echo "--- totals"
+sqlite3 "$DB" "SELECT ZACCOUNT, COUNT(*), SUM(ZPREFILTERPASSED), SUM(ZEXTRACTIONJSON IS NOT NULL), SUM(ZISJOBRELATED) FROM ZPROCESSINGRECORD GROUP BY ZACCOUNT;"

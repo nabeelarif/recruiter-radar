@@ -1,0 +1,1 @@
+{"content":[{"type":"tool_use","id":"toolu_04","name":"record_job_email","input":{"is_job_related":true,"event_type":"phone_call","job_title":"iOS Dev"}}]}

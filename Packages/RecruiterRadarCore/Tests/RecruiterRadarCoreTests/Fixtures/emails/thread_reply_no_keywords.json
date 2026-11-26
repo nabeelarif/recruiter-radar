@@ -1,0 +1,16 @@
+{
+  "id": "thread_reply_no_keywords",
+  "threadId": "t-recruiter_outreach",
+  "from": "Priya Shah <priya.shah@techstaff.example>",
+  "subject": "Re: Senior iOS Developer - Remote - 6 month contract",
+  "date": "2026-11-10T14:15:00Z",
+  "snippet": "Great, thanks! Talk soon.",
+  "body": null,
+  "labels": [
+    "INBOX"
+  ],
+  "bulk": false,
+  "calendar": null,
+  "expectCandidate": true,
+  "needsJobThread": true
+}

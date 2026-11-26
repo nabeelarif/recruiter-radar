@@ -1,0 +1,16 @@
+{
+  "id": "recruiter_outreach",
+  "threadId": "t-recruiter_outreach",
+  "from": "Priya Shah <priya.shah@techstaff.example>",
+  "subject": "Senior iOS Developer - Remote - 6 month contract",
+  "date": "2026-11-17T14:07:00Z",
+  "snippet": "Hi Jane, I have an urgent requirement for a Senior iOS Developer with our client, a leading Canadian bank. Rate: $90/hr C2C",
+  "body": "Hi Jane,\nI have an urgent requirement for a Senior iOS Developer (Swift/SwiftUI, 10+ yrs) with our client, a leading Canadian bank.\nLocation: Remote (Canada)\nDuration: 6 months, extendable\nRate: $90/hr C2C\nPlease share your updated resume if interested.\n\nPriya Shah | TechStaff Inc.",
+  "labels": [
+    "INBOX"
+  ],
+  "bulk": false,
+  "calendar": null,
+  "expectCandidate": true,
+  "needsJobThread": false
+}

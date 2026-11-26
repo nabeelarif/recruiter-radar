@@ -1,0 +1,8 @@
+{"id":"msg_01","type":"message","role":"assistant","model":"claude-sonnet-5-5","stop_reason":"tool_use",
+ "content":[{"type":"tool_use","id":"toolu_01","name":"record_job_email","input":{
+   "is_job_related":true,"confidence":0.97,
+   "recruiter":{"name":"Priya Shah","email":"Priya.Shah@techstaff.example","agency":"TechStaff Inc."},
+   "hiring_company":"Undisclosed client","job_title":"Senior iOS Developer","location":"Remote (Canada)","work_mode":"remote",
+   "rate_or_salary":"$90/hr C2C","event_type":"initial_outreach","interview_round":null,"meeting":null,
+   "summary":"Recruiter pitches a 6-month remote Senior iOS contract with a Canadian bank.",
+   "role_fingerprint":"senior iOS Swift SwiftUI Canadian bank remote 6 month contract extendable"}}]}

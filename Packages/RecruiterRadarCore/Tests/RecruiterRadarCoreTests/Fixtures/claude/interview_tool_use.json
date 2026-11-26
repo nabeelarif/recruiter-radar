@@ -1,0 +1,6 @@
+{"content":[{"type":"text","text":"Recording."},{"type":"tool_use","id":"toolu_02","name":"record_job_email","input":{
+   "is_job_related":true,"recruiter":{"name":"Rachel Green","email":"rachel@apexsystems.example","agency":"Apex Systems"},
+   "hiring_company":"RBC","job_title":"iOS Lead","location":null,"work_mode":"unknown","rate_or_salary":"",
+   "event_type":"interview_scheduled","interview_round":1,
+   "meeting":{"start":"2026-12-03T11:00:00-05:00","end":"2026-12-03T12:00:00-05:00","platform":"Microsoft Teams","join_url":"https://teams.microsoft.com/l/meetup-join/19%3ameeting"},
+   "summary":"First-round interview with the hiring manager confirmed for Thursday 11am ET."}}]}

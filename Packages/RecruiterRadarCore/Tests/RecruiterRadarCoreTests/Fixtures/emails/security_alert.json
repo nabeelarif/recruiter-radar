@@ -1,0 +1,16 @@
+{
+  "id": "security_alert",
+  "threadId": "t-security_alert",
+  "from": "Google <no-reply@accounts.google.com>",
+  "subject": "Security alert",
+  "date": "2026-11-22T14:12:00Z",
+  "snippet": "A new sign-in on Mac. You're getting this email to make sure it was you.",
+  "body": null,
+  "labels": [
+    "INBOX"
+  ],
+  "bulk": false,
+  "calendar": null,
+  "expectCandidate": false,
+  "needsJobThread": false
+}

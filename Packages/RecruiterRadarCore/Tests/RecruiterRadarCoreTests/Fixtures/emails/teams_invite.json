@@ -1,0 +1,16 @@
+{
+  "id": "teams_invite",
+  "threadId": "t-teams_invite",
+  "from": "Rachel Green <rachel@apexsystems.example>",
+  "subject": "Interview confirmed – iOS Lead with RBC – Thursday 11am",
+  "date": "2026-11-16T14:06:00Z",
+  "snippet": "Hi Jane, your first round interview with the hiring manager is confirmed for Thursday at 11am ET. Microsoft Teams link below",
+  "body": "Hi Jane,\nYour first-round interview with the hiring manager is confirmed for Thursday Dec 3 at 11:00 AM ET.\nMicrosoft Teams meeting\nJoin: https://teams.microsoft.com/l/meetup-join/19%3ameeting\n\nRachel Green\nApex Systems",
+  "labels": [
+    "INBOX"
+  ],
+  "bulk": false,
+  "calendar": null,
+  "expectCandidate": true,
+  "needsJobThread": false
+}

@@ -1,0 +1,17 @@
+{
+  "id": "rejection",
+  "threadId": "t-rejection",
+  "from": "Shopify Recruiting <no-reply@us.greenhouse-mail.io>",
+  "subject": "Update on your application at Shopify",
+  "date": "2026-11-20T14:10:00Z",
+  "snippet": "Thank you for your interest in the Staff iOS Developer position. Unfortunately, we have decided to move forward with other candidates.",
+  "body": "Hi Jane,\nThank you for your interest in the Staff iOS Developer position and for taking the time to interview with us. Unfortunately, we have decided to move forward with other candidates.\nBest,\nShopify Talent Team",
+  "labels": [
+    "INBOX",
+    "CATEGORY_UPDATES"
+  ],
+  "bulk": true,
+  "calendar": null,
+  "expectCandidate": true,
+  "needsJobThread": false
+}

@@ -1,0 +1,16 @@
+{
+  "id": "my_reply",
+  "threadId": "t-my_reply",
+  "from": "Jane Developer <me@gmail.com>",
+  "subject": "Re: Senior iOS Developer - Remote - 6 month contract",
+  "date": "2026-11-24T14:14:00Z",
+  "snippet": "Hi Priya, yes I'm interested. Resume attached.",
+  "body": null,
+  "labels": [
+    "SENT"
+  ],
+  "bulk": false,
+  "calendar": null,
+  "expectCandidate": false,
+  "needsJobThread": false
+}

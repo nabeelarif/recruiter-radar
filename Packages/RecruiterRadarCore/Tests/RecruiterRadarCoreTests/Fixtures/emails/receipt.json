@@ -1,0 +1,17 @@
+{
+  "id": "receipt",
+  "threadId": "t-receipt",
+  "from": "Anthropic, PBC <invoice+statements@mail.anthropic.com>",
+  "subject": "Your receipt from Anthropic, PBC #2841-1190",
+  "date": "2026-11-21T14:11:00Z",
+  "snippet": "Receipt for your payment of $20.00. Thanks for your purchase.",
+  "body": null,
+  "labels": [
+    "INBOX",
+    "CATEGORY_UPDATES"
+  ],
+  "bulk": true,
+  "calendar": null,
+  "expectCandidate": false,
+  "needsJobThread": false
+}

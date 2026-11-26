@@ -1,0 +1,16 @@
+{
+  "id": "recruiter_repitch",
+  "threadId": "t-repitch",
+  "from": "Priya Shah <priya.shah@techstaff.example>",
+  "subject": "Following up: Senior iOS Developer - Remote",
+  "date": "2026-11-18T14:08:00Z",
+  "snippet": "Hi Jane, just following up on the Senior iOS position with our banking client. Are you still available?",
+  "body": null,
+  "labels": [
+    "INBOX"
+  ],
+  "bulk": false,
+  "calendar": null,
+  "expectCandidate": true,
+  "needsJobThread": false
+}

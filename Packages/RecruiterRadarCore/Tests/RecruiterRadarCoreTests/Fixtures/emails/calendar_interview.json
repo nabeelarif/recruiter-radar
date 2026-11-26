@@ -1,0 +1,16 @@
+{
+  "id": "calendar_interview",
+  "threadId": "t-calendar_interview",
+  "from": "Google Calendar <calendar-notification@google.com>",
+  "subject": "Invitation: Technical Interview – Jane Developer / Wealthsimple @ Tue Dec 1, 2026 2pm – 3pm (EST)",
+  "date": "2026-11-15T14:05:00Z",
+  "snippet": "You have been invited to the following event. Technical Interview – Jane Developer",
+  "body": "You have been invited by jenna.park@wealthsimple.example to the following event.\nTechnical Interview – Jane Developer / Wealthsimple\nRound 2 with the mobile platform team.\nJoin with Google Meet: https://meet.google.com/abc-defg-hij",
+  "labels": [
+    "INBOX"
+  ],
+  "bulk": false,
+  "calendar": "BEGIN:VCALENDAR\nMETHOD:REQUEST\nBEGIN:VEVENT\nDTSTART:20261201T190000Z\nDTEND:20261201T200000Z\nSUMMARY:Technical Interview – Jane Developer / Wealthsimple\nEND:VEVENT\nEND:VCALENDAR",
+  "expectCandidate": true,
+  "needsJobThread": false
+}

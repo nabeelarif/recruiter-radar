@@ -1,0 +1,16 @@
+{
+  "id": "rtr_request",
+  "threadId": "t-rtr_request",
+  "from": "Kevin Brooks <kbrooks@insightglobal.example>",
+  "subject": "RTR - Senior iOS Developer - Undisclosed Client",
+  "date": "2026-11-19T14:09:00Z",
+  "snippet": "Please reply with 'I give Insight Global the right to represent me' for the Senior iOS Developer role at $95/hr.",
+  "body": null,
+  "labels": [
+    "INBOX"
+  ],
+  "bulk": false,
+  "calendar": null,
+  "expectCandidate": true,
+  "needsJobThread": false
+}

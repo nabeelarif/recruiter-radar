@@ -1,0 +1,17 @@
+{
+  "id": "linkedin_message",
+  "threadId": "t-linkedin_message",
+  "from": "Omar Haddad via LinkedIn <messages-noreply@linkedin.com>",
+  "subject": "Omar sent you a new message",
+  "date": "2026-11-12T14:02:00Z",
+  "snippet": "Omar: Thanks Jane, can you share your updated resume and availability?",
+  "body": null,
+  "labels": [
+    "INBOX",
+    "CATEGORY_SOCIAL"
+  ],
+  "bulk": true,
+  "calendar": null,
+  "expectCandidate": true,
+  "needsJobThread": false
+}

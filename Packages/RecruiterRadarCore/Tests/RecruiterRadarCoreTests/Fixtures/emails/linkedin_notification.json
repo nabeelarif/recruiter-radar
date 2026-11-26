@@ -1,0 +1,17 @@
+{
+  "id": "linkedin_notification",
+  "threadId": "t-linkedin_notification",
+  "from": "LinkedIn <notifications-noreply@linkedin.com>",
+  "subject": "Congratulate Ali on 5 years at Shopify",
+  "date": "2026-11-14T14:04:00Z",
+  "snippet": "Ali Khan is celebrating a work anniversary",
+  "body": null,
+  "labels": [
+    "INBOX",
+    "CATEGORY_SOCIAL"
+  ],
+  "bulk": true,
+  "calendar": null,
+  "expectCandidate": false,
+  "needsJobThread": false
+}

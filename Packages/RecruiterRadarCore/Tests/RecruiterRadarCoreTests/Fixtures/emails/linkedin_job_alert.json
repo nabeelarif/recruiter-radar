@@ -1,0 +1,17 @@
+{
+  "id": "linkedin_job_alert",
+  "threadId": "t-linkedin_job_alert",
+  "from": "LinkedIn Job Alerts <jobalerts-noreply@linkedin.com>",
+  "subject": "30+ new jobs for 'iOS Developer' in Montreal",
+  "date": "2026-11-13T14:03:00Z",
+  "snippet": "Apple · Senior iOS Engineer · Shopify is hiring · Mobile Developer roles you may be interested in",
+  "body": null,
+  "labels": [
+    "INBOX",
+    "CATEGORY_UPDATES"
+  ],
+  "bulk": true,
+  "calendar": null,
+  "expectCandidate": false,
+  "needsJobThread": false
+}
