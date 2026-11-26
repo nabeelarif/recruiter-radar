@@ -62,9 +62,23 @@ final class AppModel {
     @ObservationIgnored private var makeClient: (@Sendable (String) -> GmailClient)?
     @ObservationIgnored private var pipeline: (model: String, pipeline: ExtractionPipeline)?
 
+    /// `--demo`: fictional data, in-memory store, no Gmail/Claude calls, nothing touches the real Keychain or settings.
+    @ObservationIgnored let isDemo: Bool
+
+    static func launch(arguments: [String] = CommandLine.arguments) -> AppModel {
+        guard arguments.contains("--demo") else { return AppModel() }
+        let defaults = UserDefaults(suiteName: "rr.demo")!
+        defaults.removePersistentDomain(forName: "rr.demo")
+        let secrets = InMemorySecretStore([.oauthClientID: "demo-client.apps.googleusercontent.com",
+                                           .oauthClientSecret: "demo", .anthropicAPIKey: "demo"])
+        return AppModel(settingsStore: UserDefaultsSettingsStore(defaults: defaults), secrets: secrets, inMemoryStore: true, isDemo: true)
+    }
+
     init(settingsStore: any SettingsStoring = UserDefaultsSettingsStore(),
          secrets: any SecretStore = KeychainSecretStore(),
-         inMemoryStore: Bool = false) {
+         inMemoryStore: Bool = false,
+         isDemo: Bool = false) {
+        self.isDemo = isDemo
         self.settingsStore = settingsStore
         self.secrets = secrets
         self.settings = settingsStore.load()
@@ -92,6 +106,10 @@ final class AppModel {
     func start() async {
         guard !started else { return }
         started = true
+        if isDemo {
+            await startDemo()
+            return
+        }
         await refreshFromStore()
         scheduleTimer()
         await syncAll()
@@ -112,7 +130,16 @@ final class AppModel {
 
     // MARK: Sync
 
+    private func startDemo() async {
+        guard let store else { return }
+        settings.accounts = DemoData.accounts.map { GmailAccountConfig(email: $0) }
+        do { try await DemoData.seed(store) } catch { lastError = "Demo data: \(error)" }
+        for a in DemoData.accounts { accountStatus[a] = .ok(.now.addingTimeInterval(-120)) }
+        await refreshFromStore()
+    }
+
     func syncAll() async {
+        if isDemo { return }
         await withTaskGroup(of: Void.self) { group in
             for account in settings.accounts where account.isEnabled {
                 group.addTask { await self.sync(account) }
@@ -121,7 +148,7 @@ final class AppModel {
     }
 
     func sync(_ account: GmailAccountConfig) async {
-        guard let engine else { return }
+        guard !isDemo, let engine else { return }
         if accountStatus[account.email]?.isSyncing == true { return }
         retryTasks[account.email]?.cancel()
         accountStatus[account.email] = .syncing("Starting…")

@@ -4,6 +4,10 @@ public struct PrefilterResult: Equatable, Sendable {
     public let isCandidate: Bool
     public let score: Int
     public let reasons: [String]
+
+    public init(isCandidate: Bool, score: Int, reasons: [String]) {
+        self.isCandidate = isCandidate; self.score = score; self.reasons = reasons
+    }
 }
 
 /// Cheap, local, deterministic first pass. Only candidates ever leave the machine (to Claude).

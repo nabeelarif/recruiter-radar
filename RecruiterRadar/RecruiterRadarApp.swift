@@ -3,7 +3,7 @@ import RecruiterRadarCore
 
 @main
 struct RecruiterRadarApp: App {
-    @State private var model = AppModel()
+    @State private var model = AppModel.launch()
     @AppStorage("appearance") private var appearance = Appearance.system
 
     var body: some Scene {

@@ -23,6 +23,7 @@ struct DuplicatesView: View {
                                 HStack(spacing: 10) {
                                     Avatar(name: o.recruiters.first?.displayName ?? o.displayCompany, size: 26)
                                     StageBadge(stage: model.displayStage(o))
+                                        .frame(width: 104, alignment: .leading)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text("\(o.displayCompany) — \(o.displayTitle)").font(.headline)
                                         Text(o.recruiters.map { [$0.displayName, $0.agency].compactMap { $0 }.joined(separator: ", ") }.joined(separator: " · "))

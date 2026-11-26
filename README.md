@@ -1,6 +1,28 @@
 # Recruiter Radar
 
-A native macOS app (SwiftUI, Swift 6, macOS 14+) that tracks job applications by reading recruiter emails from multiple Gmail accounts. Everything is stored locally. The app only talks to Gmail (read-only) and, for emails that pass a local pre-filter, the Anthropic API.
+A native macOS app (SwiftUI, Swift 6, macOS 14+) that tracks your job search by reading recruiter emails from one or more Gmail accounts. It turns them into a pipeline of opportunities, with stages, follow-up reminders, interview dates and duplicate detection.
+
+Everything is stored locally on your Mac. The app talks only to Gmail (read-only) and, for emails that pass a local pre-filter, the Anthropic API, **using your own keys**.
+
+![Dashboard in dark mode](docs/screenshots/dashboard-dark.jpg)
+
+| Light mode | Opportunity detail |
+|---|---|
+| ![Dashboard in light mode](docs/screenshots/dashboard-light.jpg) | ![Opportunity detail with interview banner, notes and timeline](docs/screenshots/opportunity-dark.jpg) |
+
+![The same job pitched by different agencies, grouped as possible duplicates](docs/screenshots/duplicates-light.jpg)
+
+<sub>Screenshots use the built-in demo data. Every company, recruiter and address is fictional.</sub>
+
+## Try it without any keys
+
+Build the app (see [Build & run](#build--run)), then launch it in demo mode:
+
+```bash
+open "path/to/Recruiter Radar.app" --args --demo
+```
+
+In Xcode: *Product ▸ Scheme ▸ Edit Scheme… ▸ Run ▸ Arguments* and add `--demo`. Demo mode loads fictional data into memory. It makes no network calls and doesn't touch your real data, settings or Keychain.
 
 ## What it does
 
@@ -37,49 +59,89 @@ scripts/                      Build/test helpers used by run.command
 
 ## Build & run
 
-1. Open `RecruiterRadar.xcodeproj` in Xcode 16 or later (built with Xcode 27.2 / Swift 6.4, deployment target macOS 14).
-2. Under *Signing & Capabilities*, pick your team. A free **Personal Team** works; the project is set to `9989MK255Q`.
-3. Run the **RecruiterRadar** scheme.
+**Requirements:** a Mac on macOS 14 or later, and Xcode 16 or later. It's built and tested with Xcode 27.2 and Swift 6.4.
+
+1. Clone the repo and open `RecruiterRadar.xcodeproj`.
+2. Select the **RecruiterRadar** target ▸ *Signing & Capabilities*. Set **Team** to your own: a free Apple ID "Personal Team" works (Xcode ▸ Settings ▸ Accounts ▸ **+**). If Xcode complains the bundle ID is taken, change **Bundle Identifier** to something unique, e.g. `com.yourname.RecruiterRadar`.
+3. Run (⌘R).
 
 From the command line:
 
 ```bash
-cd Packages/RecruiterRadarCore && swift test --no-parallel            # core test suite
-xcodebuild -project RecruiterRadar.xcodeproj -scheme RecruiterRadar \
+cd Packages/RecruiterRadarCore && swift test --no-parallel            # core test suite (149 tests)
+cd ../.. && xcodebuild -project RecruiterRadar.xcodeproj -scheme RecruiterRadar \
   -destination 'platform=macOS' -allowProvisioningUpdates build      # app
 ```
 
-`run.command` (double-click) runs the script named in `.rr/task` (`test`, `launch`, `diag`, `icon`) and writes `.rr/last.log`.
+> Signing with a team (not "Sign to Run Locally") gives the app a stable identity. macOS then remembers your **Always Allow** for its Keychain items across rebuilds.
+> If `xcode-select -p` points at CommandLineTools, prefix commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
 
-> If `xcode-select -p` points at CommandLineTools, the scripts set `DEVELOPER_DIR` to Xcode for you.
-> The core tests run serially (`--no-parallel`) because SwiftData doesn't cope well with many in-memory containers being created concurrently.
+## Setup: bring your own keys
 
-## Google Cloud setup (one time)
+Recruiter Radar ships with **no credentials**. Each user creates:
 
-1. Go to <https://console.cloud.google.com/> and **create a project** (e.g. "Recruiter Radar").
-2. **Enable the Gmail API:** APIs & Services → Library → search "Gmail API" → Enable.
-3. **Configure the OAuth consent screen** (Google Auth Platform → Branding / Audience):
-   - User type: **External**. ("Internal" is only available to Google Workspace organisations.)
-   - App name and support email: anything you like.
-   - Data access / scopes: add `https://www.googleapis.com/auth/gmail.readonly`.
-   - Audience → **Test users**: add **every Gmail address** you'll connect (both now, plus any you add later).
-4. **Create the client:** Clients → Create client → Application type **Desktop app** → Create. Copy the **Client ID** and **Client secret**.
-5. In Recruiter Radar → **Settings → API Keys**, paste the Client ID and Client secret and click Save. Both go into your macOS Keychain.
-6. **Settings → Accounts → Add Gmail Account…** opens your browser. Pick the account, approve read-only access, and you'll be sent back to the app (via a loopback redirect on `127.0.0.1`).
+| What | Where it comes from | Cost | Stored |
+|---|---|---|---|
+| Google OAuth **Client ID** + **Client secret** | Your own Google Cloud project | Free | macOS Keychain |
+| **Anthropic API key** | Your own Claude Console account | Pay-as-you-go | macOS Keychain |
 
-### Publishing status and the 7-day token caveat
+All of it is entered in **Settings ▸ API Keys** and never written to disk in plain text.
 
-While the consent screen's publishing status is **Testing**, Google expires refresh tokens after **7 days**. When that happens, the account shows an orange dot and **Sign In Again**. Re-authorising takes one click and keeps all local data.
+### 1. Create a Google Cloud project and enable the Gmail API
 
-`gmail.readonly` is a *restricted* scope. Moving the app to **In production** for external users requires Google's verification, including a security assessment. For a personal tool, staying in Testing and re-signing weekly is the practical option.
+1. Open the [Google Cloud console](https://console.cloud.google.com/) and sign in with any Google account. It doesn't have to be the Gmail you'll track.
+2. Project picker ▸ **New project** ▸ name it (e.g. "Recruiter Radar") ▸ **Create**, and select it.
+3. Go to **APIs & Services ▸ Library**, search for **Gmail API** and click **Enable**.
 
-### How the OAuth flow works
+### 2. Configure the Google Auth Platform (consent screen)
 
-Installed-app flow with PKCE (S256). The app opens a one-shot listener on `127.0.0.1:<random port>`, sends you to Google with `access_type=offline`, receives the code on the loopback redirect, and exchanges it for tokens. Only the **refresh token** is stored (Keychain). Access tokens stay in memory.
+Open [**Google Auth Platform**](https://console.cloud.google.com/auth/overview). If it says it isn't configured yet, click **Get started**:
 
-## Anthropic API key
+1. **App information:** app name (e.g. "Recruiter Radar") and your email as the user support email.
+2. **Audience:** choose **External**. (*Internal* only exists for Google Workspace organisations.)
+3. **Contact information:** your email. Agree to the Google API Services User Data Policy, then click **Create**.
+4. **Data Access ▸ Add or remove scopes:** add `https://www.googleapis.com/auth/gmail.readonly` (shown as "View your email messages and settings") and **Save**. This is the only scope the app uses.
+5. **Audience ▸ Test users ▸ Add users:** add **every Gmail address you'll connect**. Only listed test users can sign in while the app is in *Testing*.
 
-Settings → API Keys → Anthropic → paste your key from <https://console.anthropic.com/> and Save (stored in Keychain). The model is configurable (default `claude-sonnet-5-5`).
+### 3. Create a Desktop OAuth client
+
+1. **Google Auth Platform ▸ Clients ▸ Create client.**
+2. **Application type: Desktop app.** Give it any name and click **Create**.
+3. Copy the **Client ID** (`…apps.googleusercontent.com`) and the **Client secret**. You can view or download them again from the client's page later.
+
+No redirect URI is needed. Desktop clients accept the loopback address (`http://127.0.0.1:<port>`) that the app listens on during sign-in.
+
+### 4. Get an Anthropic API key
+
+1. Sign in or sign up at the [Claude Console](https://platform.claude.com/).
+2. Go to **Settings ▸ Billing** and buy some credits. API usage is prepaid and separate from any Claude.ai subscription, and requests fail at a zero balance.
+3. Go to [**Settings ▸ API keys**](https://platform.claude.com/settings/keys) ▸ **Create key**, name it (e.g. "Recruiter Radar") and copy the `sk-ant-…` value. It's only shown once.
+
+**How much will it cost?** Only emails that pass the local pre-filter are sent, and each one is sent once. Its subject, sender, date and a cleaned body of at most about 6,000 characters go to Claude, which returns a short JSON answer. A few hundred recruiter emails is a small, one-time cost, and later syncs only add new mail. The model is configurable in Settings: the default is `claude-sonnet-5-5`, and `claude-haiku-5-5` is cheaper.
+
+### 5. Connect everything in the app
+
+1. **Settings ▸ API Keys:** paste the Google **Client ID** and **Client secret**, and the **Anthropic API key**. Click Save on each.
+2. **Settings ▸ Accounts ▸ Add Gmail Account…:** your browser opens Google's sign-in. Pick an account you added as a test user.
+   - You'll see "Google hasn't verified this app". That's expected for your own unverified project: click **Continue**.
+   - Approve read-only access. The browser shows "You're signed in" and you can close the tab.
+3. Repeat for each Gmail account. Syncing and analysis start automatically.
+4. Optional: **Settings ▸ General** has the look-back window, sync interval, follow-up thresholds, "Only download job-related mail", theme and notifications.
+
+### Publishing status and the 7-day sign-in limit
+
+While your Google Auth Platform audience is in **Testing**, Google expires refresh tokens after **7 days**. When that happens, the account shows an orange dot and a **Sign In Again** button. One click re-authorises, and all local data is kept.
+
+`gmail.readonly` is a *restricted* scope. Switching the app to **In production** for external users requires Google's verification, including a third-party security assessment. For personal use, staying in Testing and re-signing weekly is the practical option.
+
+### How sign-in works
+
+The installed-app OAuth flow with PKCE (S256):
+
+1. The app opens a one-shot listener on `127.0.0.1:<random port>`.
+2. It sends you to Google with `access_type=offline`.
+3. It receives the authorization code on the loopback redirect.
+4. It exchanges the code for tokens. Only the **refresh token** is stored (in the Keychain); access tokens live in memory.
 
 ## Troubleshooting
 
