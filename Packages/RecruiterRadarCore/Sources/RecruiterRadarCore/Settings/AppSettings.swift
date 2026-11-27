@@ -4,17 +4,23 @@ import Foundation
 public struct GmailAccountConfig: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: String { email }
     public private(set) var email: String
-    /// Gmail label IDs/names to scan. Defaults to INBOX.
+    /// Check all mail, including archived and filtered mail, instead of only `labels` and `extraQuery`.
+    /// Gmail filters often move recruiter mail out of the Inbox, where an Inbox-only scan never sees it.
+    public var checkAllMail: Bool
+    /// Gmail label IDs/names to scan when `checkAllMail` is off. Defaults to INBOX.
     public var labels: [String]
     /// Optional extra Gmail search query (e.g. `from:linkedin.com OR subject:interview`).
     public var extraQuery: String?
     public var isEnabled: Bool
 
-    public init(email: String, labels: [String] = ["INBOX"], extraQuery: String? = nil, isEnabled: Bool = true) {
+    /// `checkAllMail` left as nil means on, unless the labels or extra query were customised: that choice is kept.
+    public init(email: String, labels: [String] = ["INBOX"], extraQuery: String? = nil, isEnabled: Bool = true,
+                checkAllMail: Bool? = nil) {
         self.email = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         self.labels = Self.clean(labels)
         self.extraQuery = extraQuery.flatMap(Self.cleanQuery)
         self.isEnabled = isEnabled
+        self.checkAllMail = checkAllMail ?? (self.labels == ["INBOX"] && self.extraQuery == nil)
     }
 
     public init(from decoder: Decoder) throws {
@@ -23,7 +29,8 @@ public struct GmailAccountConfig: Codable, Equatable, Hashable, Sendable, Identi
             email: try c.decode(String.self, forKey: .email),
             labels: try c.decodeIfPresent([String].self, forKey: .labels) ?? ["INBOX"],
             extraQuery: try c.decodeIfPresent(String.self, forKey: .extraQuery),
-            isEnabled: try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+            isEnabled: try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true,
+            checkAllMail: try c.decodeIfPresent(Bool.self, forKey: .checkAllMail)
         )
     }
 

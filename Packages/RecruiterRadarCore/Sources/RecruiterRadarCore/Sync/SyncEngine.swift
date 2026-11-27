@@ -54,7 +54,7 @@ public actor SyncEngine {
             let result: SyncResult
             if let historyID = state.historyID, state.scopeFingerprint == fingerprint {
                 do {
-                    result = try await incremental(client: client, config: config, since: historyID, state: &state, report: report)
+                    result = try await incremental(client: client, config: config, since: historyID, narrow: narrowToJobMail, state: &state, report: report)
                 } catch GmailError.historyExpired {
                     result = try await full(client: client, config: config, lookbackMonths: lookbackMonths, narrow: narrowToJobMail, state: &state, report: report)
                 }
@@ -93,12 +93,12 @@ public actor SyncEngine {
         return SyncResult(account: config.email, mode: .full, newMessages: new)
     }
 
-    private func incremental(client: GmailClient, config: GmailAccountConfig, since: String,
+    private func incremental(client: GmailClient, config: GmailAccountConfig, since: String, narrow: Bool,
                              state: inout SyncState, report: @Sendable (SyncPhase) -> Void) async throws -> SyncResult {
         report(.listing)
         let changes = try await client.changes(since: since)
         let latest = changes.latestHistoryId
-        let labelIDs: Set<String> = changes.isEmpty ? [] : try await labelFilter(client: client, config: config)
+        let labelIDs: Set<String> = changes.isEmpty || config.checkAllMail ? [] : try await labelFilter(client: client, config: config)
         let refs = Self.refsWorthFetching(changes, labelIDs: labelIDs)
         let known: Set<String> = refs.isEmpty ? [] : try await store.knownIDs(account: config.email)
         let candidates = refs.filter { !known.contains($0.id) }
@@ -109,7 +109,7 @@ public actor SyncEngine {
 
         // A custom search query can't be evaluated locally, so ask Gmail which recent messages match it.
         var matchedByQuery = Set<String>()
-        if let extra = config.extraQuery {
+        if !config.checkAllMail, let extra = config.extraQuery {
             let window = (state.lastSyncAt ?? now()).addingTimeInterval(-2 * 86_400)
             let q = "after:\(Int(window.timeIntervalSince1970)) (\(extra))"
             matchedByQuery = Set(try await client.allMessageRefs(query: q, limit: 2_000).map(\.id))
@@ -117,8 +117,11 @@ public actor SyncEngine {
 
         let fetched = try await fetchMessages(candidates, client: client, account: config.email, report: report)
         let threads = try await store.knownThreadIDs(account: config.email)
+        let senders: Set<String> = config.checkAllMail && narrow ? try await store.jobSenders(account: config.email) : []
         let keep = fetched.filter {
-            matchedByQuery.contains($0.id) || Self.keep($0, labelIDs: labelIDs, knownThreads: threads)
+            config.checkAllMail
+                ? Self.keepFromAllMail($0, narrow: narrow, knownThreads: threads, jobSenders: senders)
+                : matchedByQuery.contains($0.id) || Self.keep($0, labelIDs: labelIDs, knownThreads: threads)
         }
         try await store.upsert(keep)
         if let latest { state.historyID = latest }
@@ -138,6 +141,18 @@ public actor SyncEngine {
     static func keep(_ m: EmailMessage, labelIDs: Set<String>, knownThreads: Set<String>) -> Bool {
         if m.isDiscarded { return false }
         return !labelIDs.isDisjoint(with: m.labelIds) || knownThreads.contains(m.threadId)
+    }
+
+    /// The same choice when checking all mail. Inbox mail and replies in tracked threads are always kept.
+    /// With `narrow`, other mail must be a calendar invite (kept in case its sender turns out to be a recruiter) or
+    /// pass the local pre-filter, so unrelated mail isn't saved. The pre-filter is the test the
+    /// pipeline applies before analysis, and unlike a Gmail search it can't miss mail that isn't indexed yet.
+    static func keepFromAllMail(_ m: EmailMessage, narrow: Bool, knownThreads: Set<String>, jobSenders: Set<String>) -> Bool {
+        if m.isDiscarded { return false }
+        if knownThreads.contains(m.threadId) { return true }
+        if m.isFromMe { return false }
+        return !narrow || m.labelIds.contains("INBOX") || PreFilter.isCalendarInvite(m)
+            || PreFilter.evaluate(m, jobSenders: jobSenders).isCandidate
     }
 
     private func labelFilter(client: GmailClient, config: GmailAccountConfig) async throws -> Set<String> {

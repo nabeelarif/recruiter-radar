@@ -45,7 +45,7 @@ struct EventBadge: View {
         case .initialOutreach, .jobDetailsShared: .blue
         case .rtrRequested, .rtrSigned: .purple
         case .submittedToClient: .teal
-        case .interviewScheduled, .interviewCompleted: .orange
+        case .interviewInvitation, .interviewScheduled, .interviewCompleted: .orange
         case .offer: .green
         case .rejection: .red
         case .other: .gray

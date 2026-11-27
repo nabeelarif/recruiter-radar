@@ -79,13 +79,19 @@ private struct AccountRow: View {
                         .controlSize(.small).disabled(status.isSyncing)
                 }
             }
-            LabeledContent("Labels") {
-                TextField("", text: $labelsText, prompt: Text("INBOX, Job Search"))
-                    .onSubmit(applyLabels)
+            Toggle(isOn: $account.checkAllMail) {
+                Text("Check all mail")
+                Text("Includes archived mail and mail your Gmail filters move out of the Inbox. Spam, Bin, Drafts and Sent are skipped; replies in job conversations are still fetched.")
             }
-            LabeledContent("Also include") {
-                TextField("", text: $queryText, prompt: Text("Gmail search, e.g. from:linkedin.com"))
-                    .onSubmit(applyQuery)
+            if !account.checkAllMail {
+                LabeledContent("Labels") {
+                    TextField("", text: $labelsText, prompt: Text("INBOX, Job Search"))
+                        .onSubmit(applyLabels)
+                }
+                LabeledContent("Also include") {
+                    TextField("", text: $queryText, prompt: Text("Gmail search, e.g. from:linkedin.com"))
+                        .onSubmit(applyQuery)
+                }
             }
         }
         .padding(.vertical, 4)

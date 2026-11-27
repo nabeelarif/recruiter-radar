@@ -68,6 +68,12 @@ final class AppModel {
     var followUp: [String: FollowUpStatus] = [:]
     var duplicateGroups: [DuplicateGroup] = []
     var upcomingInterviews: [UpcomingInterview] = []
+    /// Requests still waiting on me, most pressing first.
+    var pendingActions: [PendingAction] = []
+    private var handledActions: Set<String> = []
+    /// Recent job emails analysed before requests were detected.
+    var recheckCount = 0
+    var isRechecking = false
     @ObservationIgnored private var makeClient: (@Sendable (String) -> GmailClient)?
     @ObservationIgnored private var pipeline: (model: String, pipeline: ExtractionPipeline)?
 
@@ -231,27 +237,42 @@ final class AppModel {
         }
     }
 
-    /// `analyze` without the refresh, for `performSync`, which refreshes once itself at the end.
-    /// Only call through `work`: two runs for one account must never overlap.
-    private func extractNewMail(_ email: String) async {
-        guard !isDemo, configuredAccount(email) != nil, let store, let makeClient, hasSecret(.anthropicAPIKey) else { return }
+    /// nil when there's no way to analyse anything yet.
+    private func currentPipeline() -> ExtractionPipeline? {
+        guard !isDemo, let store, let makeClient, hasSecret(.anthropicAPIKey) else { return nil }
         let model = settings.validated().claudeModel   // a cleared model field means the default
         if pipeline?.model != model {
             let secrets = self.secrets
             let extractor = ClaudeExtractor(apiKey: { try secrets.get(.anthropicAPIKey) }, model: model)
             pipeline = (model, ExtractionPipeline(store: store, makeClient: makeClient, extractor: extractor, model: model))
         }
-        guard let pipeline = pipeline?.pipeline else { return }
+        return pipeline?.pipeline
+    }
+
+    private var pipelineReport: @Sendable (PipelineProgress) -> Void {
+        { [weak self] p in Task { @MainActor [weak self] in self?.apply(p) } }
+    }
+
+    /// `analyze` without the refresh, for `performSync`, which refreshes once itself at the end.
+    /// Only call through `work`: two runs for one account must never overlap.
+    private func extractNewMail(_ email: String) async {
+        guard configuredAccount(email) != nil, let pipeline = currentPipeline() else { return }
         accountStatus[email] = .syncing("Screening new mail…")
-        let report: @Sendable (PipelineProgress) -> Void = { [weak self] p in
-            Task { @MainActor [weak self] in self?.apply(p) }
-        }
-        do {
+        let report = pipelineReport
+        await runAnalysis(email) {
             var summary = try await pipeline.run(account: email, progress: report)
-            if summary.backfilledMessages > 0 {
-                // Thread backfill found recruiter replies the inbox query missed: screen/analyse them too.
+            if summary.needsAnotherRun {
+                // Thread backfill found replies, or a new recruiter's other mail now passes: screen/analyse them too.
                 summary = try await pipeline.run(account: email, progress: report)
             }
+            return summary
+        }
+    }
+
+    /// Runs an analysis and shows how it went on the account.
+    private func runAnalysis(_ email: String, _ work: () async throws -> PipelineSummary) async {
+        do {
+            let summary = try await work()
             accountStatus[email] = summary.failed > 0
                 ? .error("\(summary.failed) email(s) couldn't be analysed — \(summary.lastFailure ?? "unknown error")")
                 : .ok(.now)
@@ -261,6 +282,26 @@ final class AppModel {
             accountStatus[email] = .needsSignIn
         } catch {
             accountStatus[email] = .error(error.localizedDescription)
+        }
+    }
+
+    /// Looks for requests in recent job emails that were analysed before the app could detect them.
+    /// Only on demand: every email is another Claude request.
+    func recheckRecentMail() async {
+        guard !isRechecking else { return }
+        isRechecking = true
+        defer { isRechecking = false }
+        for account in settings.accounts where account.isEnabled {
+            let email = account.email
+            await work.run(email) {
+                guard self.configuredAccount(email) != nil, let pipeline = self.currentPipeline() else { return }
+                self.accountStatus[email] = .syncing("Checking recent emails…")
+                let report = self.pipelineReport
+                await self.runAnalysis(email) {
+                    try await pipeline.recheck(account: email, since: ActionRules.cutoff(now: .now), progress: report)
+                }
+                await self.refreshFromStore()
+            }
         }
     }
 
@@ -294,6 +335,7 @@ final class AppModel {
         let generation = rebuildGeneration
         guard let items = try? await store.opportunityItems(), let decisions = try? await store.decisions() else { return }
         let s = settings.validated()
+        let isDemo = self.isDemo
         let result = await Task.detached(priority: .userInitiated) {
             let opps = OpportunityBuilder.build(items, decisions: decisions)
             let now = Date.now
@@ -301,18 +343,28 @@ final class AppModel {
             for o in opps {
                 status[o.id] = FollowUpRules.status(o, now: now, followUpBusinessDays: s.followUpBusinessDays, goneQuietDays: s.goneQuietDays)
             }
-            return (opps, status, DuplicateDetector.groups(opps, decisions: decisions), FollowUpRules.upcomingInterviews(opps, now: now))
+            let enabled = Set(s.accounts.filter(\.isEnabled).map(\.email))
+            let cutoff = ActionRules.cutoff(now: now)
+            let outdated = isDemo ? 0 : items.filter {
+                $0.extraction?.needsRecheck == true && $0.message.date >= cutoff && enabled.contains($0.message.account)
+            }.count
+            return (opps, status, DuplicateDetector.groups(opps, decisions: decisions), FollowUpRules.upcomingInterviews(opps, now: now),
+                    ActionRules.all(opps, handled: decisions.handledActions, now: now), outdated)
         }.value
         guard generation == rebuildGeneration else { return }   // superseded by a newer rebuild or a deletion
         opportunities = result.0
         followUp = result.1
         duplicateGroups = result.2
         upcomingInterviews = result.3
+        pendingActions = result.4
+        handledActions = decisions.handledActions
+        recheckCount = result.5
         if settings.notificationsEnabled { await deliverNotifications() }
     }
 
     private func deliverNotifications() async {
-        await notifications?.deliver(opportunities: opportunities, followUp: followUp, interviews: upcomingInterviews)
+        await notifications?.deliver(opportunities: opportunities, followUp: followUp, interviews: upcomingInterviews,
+                                     actions: pendingActions)
     }
 
     private func enableNotifications() async {
@@ -359,6 +411,9 @@ final class AppModel {
             followUp = [:]
             duplicateGroups = []
             upcomingInterviews = []
+            pendingActions = []
+            handledActions = []
+            recheckCount = 0
         }
         scheduleTimer()
     }
@@ -369,6 +424,18 @@ final class AppModel {
 
     func displayStage(_ o: Opportunity) -> Stage {
         FollowUpRules.displayStage(o, status: followUpStatus(for: o))
+    }
+
+    func pendingAction(for o: Opportunity) -> PendingAction? {
+        pendingActions.first { $0.opportunityID == o.id }
+    }
+
+    func dismissedAction(for o: Opportunity) -> PendingAction? {
+        ActionRules.dismissed(o, handled: handledActions, now: .now)
+    }
+
+    func setActionDone(_ action: PendingAction, done: Bool = true) async {
+        await decide { try await $0.recordActionDone(action.eventKey, done: done) }
     }
 
     var activeOpportunities: [Opportunity] {

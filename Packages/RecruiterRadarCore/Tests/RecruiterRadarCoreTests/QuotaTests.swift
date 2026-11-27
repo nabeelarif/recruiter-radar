@@ -85,7 +85,8 @@ struct RateLimitRecoveryTests {
     }
 
     @Test func narrowedQueryAddsJobKeywords() {
-        let q = GmailQueryBuilder.query(for: GmailAccountConfig(email: "a@gmail.com"), after: Date(timeIntervalSince1970: 0), narrowToJobMail: true)
+        let q = GmailQueryBuilder.query(for: GmailAccountConfig(email: "a@gmail.com", checkAllMail: false),
+                                        after: Date(timeIntervalSince1970: 0), narrowToJobMail: true)
         #expect(q.hasPrefix("after:0 in:inbox {recruiter "))
         #expect(q.contains("from:linkedin.com"))
         #expect(q.contains("\"right to represent\""))

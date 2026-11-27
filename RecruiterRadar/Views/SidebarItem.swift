@@ -1,13 +1,14 @@
 import SwiftUI
 
 enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
-    case dashboard, all, followUp, interviews, duplicates, closed, settings
+    case dashboard, actions, all, followUp, interviews, duplicates, closed, settings
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .dashboard: "Dashboard"
+        case .actions: "Needs Your Action"
         case .all: "All Opportunities"
         case .followUp: "Needs Follow-up"
         case .interviews: "Interviews"
@@ -20,6 +21,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
     var systemImage: String {
         switch self {
         case .dashboard: "gauge.with.dots.needle.67percent"
+        case .actions: "exclamationmark.circle"
         case .all: "tray.full"
         case .followUp: "arrowshape.turn.up.left.badge.clock"
         case .interviews: "calendar"
@@ -29,5 +31,5 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    static let pipeline: [SidebarItem] = [.dashboard, .all, .followUp, .interviews, .duplicates, .closed]
+    static let pipeline: [SidebarItem] = [.dashboard, .actions, .all, .followUp, .interviews, .duplicates, .closed]
 }

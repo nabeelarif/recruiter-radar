@@ -26,7 +26,7 @@ struct GeneralSettingsView: View {
                 }
                 Toggle(isOn: $model.settings.narrowToJobMail) {
                     Text("Only download job-related mail")
-                    Text("Asks Gmail for messages mentioning recruiters, roles, interviews, RTRs, LinkedIn, etc. Much faster first sync; turn off to scan everything in your labels.")
+                    Text("Asks Gmail for messages mentioning recruiters, roles, interviews, RTRs, LinkedIn, etc. Much faster first sync; turn off to download everything in the mail being checked.")
                 }
                 Text("Recruiter Radar also syncs at launch and when you click Sync Now. Big first syncs are paced to stay under Gmail’s per-minute quota.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -41,6 +41,22 @@ struct GeneralSettingsView: View {
                 }
             }
 
+            Section("Requests that need your action") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Check recent emails for requests")
+                        Text(model.recheckCount == 0
+                             ? "New emails are checked automatically, and no older ones are waiting."
+                             : "\(model.recheckCount) job email(s) from the last \(ActionRules.maxAgeDays) days were analysed before requests were detected. Checking them uses about that many Claude API requests.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if model.isRechecking { ProgressView().controlSize(.small) }
+                    Button("Check Now") { Task { await model.recheckRecentMail() } }
+                        .disabled(model.recheckCount == 0 || model.isRechecking || !model.hasSecret(.anthropicAPIKey))
+                }
+            }
+
             Section("Appearance") {
                 Picker("Theme", selection: $appearance) {
                     ForEach(Appearance.allCases) { Text($0.title).tag($0) }
@@ -49,7 +65,7 @@ struct GeneralSettingsView: View {
             }
 
             Section {
-                Toggle("Notify me about follow-ups and tomorrow’s interviews", isOn: $model.settings.notificationsEnabled)
+                Toggle("Notify me about requests, follow-ups and tomorrow’s interviews", isOn: $model.settings.notificationsEnabled)
                 if model.notificationsDenied {
                     Label("Notifications are turned off for Recruiter Radar in System Settings → Notifications.", systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange)
@@ -57,7 +73,7 @@ struct GeneralSettingsView: View {
             } header: {
                 Text("Notifications")
             } footer: {
-                Text("Follow-up reminders arrive during the day (never 9 pm–8 am); interview reminders arrive at 6 pm the evening before.")
+                Text("A request is notified when it arrives and daily for \(NotificationPlanner.actionReminderDays) days until it’s done, never 9 pm–8 am. Follow-up reminders arrive during the day (never 9 pm–8 am); interview reminders arrive at 6 pm the evening before.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

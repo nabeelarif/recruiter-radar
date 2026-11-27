@@ -23,6 +23,10 @@ public struct PipelineSummary: Equatable, Sendable {
     /// Why the most recent failure happened, for the status line.
     public var lastFailure: String?
     public var backfilledMessages = 0
+    /// Mail turned down earlier that now passes, because its sender turned out to send job mail.
+    public var rescreened = 0
+    /// Whether another run has more to do.
+    public var needsAnotherRun: Bool { backfilledMessages > 0 || rescreened > 0 }
 }
 
 /// Pre-filter → full-body fetch (candidates only) → Claude extraction → cache. Idempotent: every message is processed once.
@@ -78,12 +82,14 @@ public actor ExtractionPipeline {
 
         // 1. Local pre-filter (oldest first, so a thread's first job email unlocks its replies).
         report(.filtering)
-        var jobThreads = try await store.jobThreadIDs(account: account)
         let unprocessed = try await store.unprocessedMessages(account: account)
+        // Usually there's nothing new, and then there's nothing to look up either.
+        var jobThreads = unprocessed.isEmpty ? [] : try await store.jobThreadIDs(account: account)
+        let jobSenders = unprocessed.isEmpty ? [] : try await store.jobSenders(account: account)
         // Verdicts are saved in batches: one transaction per message is slow on a big first sync.
         var verdicts: [(message: EmailMessage, result: PrefilterResult)] = []
         for m in unprocessed {
-            let result = PreFilter.evaluate(m, jobThreads: jobThreads)
+            let result = PreFilter.evaluate(m, jobThreads: jobThreads, jobSenders: jobSenders)
             verdicts.append((m, result))
             if verdicts.count == 200 {
                 try Task.checkCancellation()
@@ -98,27 +104,65 @@ public actor ExtractionPipeline {
         // 2+3. Download full bodies and extract, a few at a time.
         let pending = try await store.pendingExtraction(account: account, maxAttempts: Self.maxAttempts)
         let client = makeClient(account)
-        let extractor = self.extractor
         let total = pending.count
         var done = 0
         var outagesInARow = 0
         // Rejections seen before anything succeeded: not yet known whether to blame the email.
         var unexplained: [(id: String, reason: String)] = []
 
+        try await extractEach(pending, account: account, client: client) { message, result in
+            done += 1
+            switch result {
+            case .success(let extraction):
+                try await store.upsert([message])   // persist the downloaded body
+                try await store.recordExtraction(account: account, id: message.id, extraction: extraction, model: model)
+                summary.analyzed += 1
+                if extraction.isJobRelated { summary.jobRelated += 1 }
+                outagesInARow = 0
+                // The setup works, so the earlier rejections were about those emails.
+                try await recordFailures(unexplained, account: account, countsAsAttempt: true)
+                unexplained = []
+            case .failure(let error):
+                summary.failed += 1
+                summary.lastFailure = error.localizedDescription
+                let failure = (id: message.id, reason: error.localizedDescription)
+                switch Self.failureKind(error) {
+                case .rejected where summary.analyzed == 0:
+                    unexplained.append(failure)
+                    if unexplained.count >= Self.rejectionLimit {
+                        try await recordFailures(unexplained, account: account, countsAsAttempt: false)
+                        throw error
+                    }
+                case .outage:
+                    try await recordFailures([failure], account: account, countsAsAttempt: false)
+                    outagesInARow += 1
+                    if outagesInARow >= Self.outageLimit { throw error }
+                case .rejected, .email, .cancelled:
+                    try await recordFailures([failure], account: account, countsAsAttempt: true)
+                    outagesInARow = 0
+                }
+            }
+            report(.analyzing(done: done, total: total))
+        }
+        try await recordFailures(unexplained, account: account, countsAsAttempt: false)
+        // Only analysis can reveal a new job sender. A run cut short leaves mail pending, so the next one gets here.
+        if !pending.isEmpty { summary.rescreened = try await rescreenJobSenders(account: account) }
+        try await backfillThreads(account: account, client: client, summary: &summary)
+        return summary
+    }
+
+    /// Downloads and analyses a few emails at a time, handing over each result as it arrives. A success carries the
+    /// email with its full body. Errors that end the whole run are thrown rather than handed over.
+    private func extractEach(_ emails: [EmailMessage], account: String, client: GmailClient,
+                             handle: (EmailMessage, Result<Extraction, Error>) async throws -> Void) async throws {
+        let extractor = self.extractor
         try await withThrowingTaskGroup(of: (EmailMessage, Result<Extraction, Error>).self) { group in
-            var iterator = pending.makeIterator()
+            var iterator = emails.makeIterator()
             func next() {
                 guard let m = iterator.next() else { return }
                 group.addTask {
                     do {
-                        var full = m
-                        if !m.hasFullBody {
-                            let fetched = EmailMessage(gmail: try await client.message(id: m.id, format: .full), account: account)
-                            full.bodyText = fetched.bodyText ?? m.snippet
-                            full.calendarText = fetched.calendarText
-                            full.hasCalendarInvite = m.hasCalendarInvite || fetched.hasCalendarInvite
-                            full.replyTo = fetched.replyTo ?? m.replyTo
-                        }
+                        let full = try await Self.withFullBody(m, account: account, client: client)
                         return (full, .success(try await extractor.extract(full)))
                     } catch let e as OAuthError {
                         throw e   // stop: the account needs re-auth
@@ -133,44 +177,69 @@ public actor ExtractionPipeline {
             for _ in 0..<concurrency { next() }
             while let (message, result) = try await group.next() {
                 try Task.checkCancellation()   // nothing may be written once the account is being removed
-                done += 1
-                switch result {
-                case .success(let extraction):
-                    try await store.upsert([message])   // persist the downloaded body
-                    try await store.recordExtraction(account: account, id: message.id, extraction: extraction, model: model)
-                    summary.analyzed += 1
-                    if extraction.isJobRelated { summary.jobRelated += 1 }
-                    outagesInARow = 0
-                    // The setup works, so the earlier rejections were about those emails.
-                    try await recordFailures(unexplained, account: account, countsAsAttempt: true)
-                    unexplained = []
-                case .failure(let error):
-                    summary.failed += 1
-                    summary.lastFailure = error.localizedDescription
-                    let failure = (id: message.id, reason: error.localizedDescription)
-                    switch Self.failureKind(error) {
-                    case .rejected where summary.analyzed == 0:
-                        unexplained.append(failure)
-                        if unexplained.count >= Self.rejectionLimit {
-                            try await recordFailures(unexplained, account: account, countsAsAttempt: false)
-                            throw error
-                        }
-                    case .outage:
-                        try await recordFailures([failure], account: account, countsAsAttempt: false)
-                        outagesInARow += 1
-                        if outagesInARow >= Self.outageLimit { throw error }
-                    case .rejected, .email, .cancelled:
-                        try await recordFailures([failure], account: account, countsAsAttempt: true)
-                        outagesInARow = 0
-                    }
-                }
-                report(.analyzing(done: done, total: total))
+                try await handle(message, result)
                 next()
             }
         }
-        try await recordFailures(unexplained, account: account, countsAsAttempt: false)
-        try await backfillThreads(account: account, client: client, summary: &summary)
+    }
+
+    private static func withFullBody(_ m: EmailMessage, account: String, client: GmailClient) async throws -> EmailMessage {
+        guard !m.hasFullBody else { return m }
+        let fetched = EmailMessage(gmail: try await client.message(id: m.id, format: .full), account: account)
+        var full = m
+        full.bodyText = fetched.bodyText ?? m.snippet
+        full.calendarText = fetched.calendarText
+        full.hasCalendarInvite = m.hasCalendarInvite || fetched.hasCalendarInvite
+        full.replyTo = fetched.replyTo ?? m.replyTo
+        return full
+    }
+
+    /// Analyses recent job emails again, for results saved before the analysis learned something new.
+    /// Run only when asked: each email is another API request. A failure keeps the old result and the email
+    /// stays eligible, so running it again picks up what's left.
+    public func recheck(account: String, since: Date,
+                        progress: @escaping @Sendable (PipelineProgress) -> Void = { _ in }) async throws -> PipelineSummary {
+        guard running.insert(account).inserted else { return PipelineSummary() }
+        defer { running.remove(account) }
+        var summary = PipelineSummary()
+        let emails = try await store.recheckCandidates(account: account, since: since)
+        var done = 0
+        var outagesInARow = 0
+        if !emails.isEmpty { progress(PipelineProgress(account: account, phase: .analyzing(done: 0, total: emails.count))) }
+        try await extractEach(emails, account: account, client: makeClient(account)) { message, result in
+            done += 1
+            switch result {
+            case .success(let extraction):
+                try await store.upsert([message])
+                try await store.recordRecheck(account: account, id: message.id, extraction: extraction, model: model)
+                summary.analyzed += 1
+                outagesInARow = 0
+            case .failure(let error):
+                summary.failed += 1
+                summary.lastFailure = error.localizedDescription
+                // As in `run`, one email's own failure says nothing about the next. With no success yet,
+                // rejections may be the setup's fault, so they count too.
+                let kind = Self.failureKind(error)
+                outagesInARow = kind == .outage || kind == .rejected && summary.analyzed == 0 ? outagesInARow + 1 : 0
+                if outagesInARow >= Self.outageLimit { throw error }
+            }
+            progress(PipelineProgress(account: account, phase: .analyzing(done: done, total: emails.count)))
+        }
         return summary
+    }
+
+    /// A recruiter's first email and their calendar invite can arrive together, before anything shows the sender
+    /// sends job mail. So look again once analysis has. Local and free; only mail that now passes is changed.
+    private func rescreenJobSenders(account: String) async throws -> Int {
+        let senders = try await store.jobSenders(account: account)
+        let rejected = try await store.rejectedMessages(account: account, from: senders)
+        guard !rejected.isEmpty else { return 0 }
+        let jobThreads = try await store.jobThreadIDs(account: account)
+        let passing = rejected
+            .map { (message: $0, result: PreFilter.evaluate($0, jobThreads: jobThreads, jobSenders: senders)) }
+            .filter { $0.result.isCandidate }
+        try await store.recordPrefilters(passing)
+        return passing.count
     }
 
     private func recordFailures(_ failures: [(id: String, reason: String)], account: String, countsAsAttempt: Bool) async throws {

@@ -1,9 +1,9 @@
 import SwiftUI
 import RecruiterRadarCore
 
-enum OpportunityFilter { case all, needsFollowUp, closed }
+enum OpportunityFilter { case all, needsAction, needsFollowUp, closed }
 
-/// List + detail split used by All / Needs follow-up / Closed.
+/// List + detail split used by All / Needs your action / Needs follow-up / Closed.
 struct OpportunityBrowser: View {
     @Environment(AppModel.self) private var model
     let filter: OpportunityFilter
@@ -15,6 +15,7 @@ struct OpportunityBrowser: View {
             let stage = model.displayStage(o)
             switch filter {
             case .all: return stage.isActive
+            case .needsAction: return model.pendingAction(for: o) != nil
             case .needsFollowUp: return model.followUpStatus(for: o).needsFollowUp
             case .closed: return !stage.isActive
             }
@@ -23,10 +24,25 @@ struct OpportunityBrowser: View {
 
     private var rows: [Opportunity] {
         let r = query.apply(base, now: .now) { model.displayStage($0) }
+        if filter == .needsAction {
+            // `pendingActions` is already in order of urgency.
+            let shown = Dictionary(uniqueKeysWithValues: r.map { ($0.id, $0) })
+            return model.pendingActions.compactMap { shown[$0.opportunityID] }
+        }
         guard filter == .needsFollowUp else { return r }
         // Oldest-waiting first.
         func waitingSince(_ o: Opportunity) -> Date { model.followUpStatus(for: o).waitingSince ?? o.lastActivity }
         return r.sorted { waitingSince($0) < waitingSince($1) }
+    }
+
+    private var isTodoList: Bool { filter == .needsAction || filter == .needsFollowUp }
+
+    private var emptyDescription: String {
+        switch filter {
+        case .needsAction: "No recruiter is waiting for you to do something."
+        case .needsFollowUp: "Nothing is waiting on a reply right now."
+        case .all, .closed: "Opportunities appear here as recruiter emails come in."
+        }
     }
 
     var body: some View {
@@ -44,11 +60,9 @@ struct OpportunityBrowser: View {
                         if query.isFiltering {
                             ContentUnavailableView.search(text: query.text)
                         } else {
-                            ContentUnavailableView(filter == .needsFollowUp ? "You're all caught up" : "Nothing here",
-                                                   systemImage: filter == .needsFollowUp ? "checkmark.circle" : "tray",
-                                                   description: Text(filter == .needsFollowUp
-                                                                     ? "Nothing is waiting on a reply right now."
-                                                                     : "Opportunities appear here as recruiter emails come in."))
+                            ContentUnavailableView(isTodoList ? "You're all caught up" : "Nothing here",
+                                                   systemImage: isTodoList ? "checkmark.circle" : "tray",
+                                                   description: Text(emptyDescription))
                         }
                     }
                 }

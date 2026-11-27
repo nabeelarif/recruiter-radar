@@ -167,6 +167,7 @@ struct ClaudeExtractorTests {
     /// Structured outputs reject schemas with unsupported keywords (400). Enforce the rules here.
     @Test func outputSchemaFollowsStructuredOutputRules() {
         var problems: [String] = []
+        var nullableFields = 0
         func walk(_ node: Any, _ path: String) {
             if let dict = node as? [String: Any] {
                 for banned in ["minimum", "maximum", "multipleOf", "minLength", "maxLength", "oneOf", "not"] where dict[banned] != nil {
@@ -178,6 +179,7 @@ struct ClaudeExtractorTests {
                     let required = Set(dict["required"] as? [String] ?? [])
                     if !required.isSubset(of: props) { problems.append("\(path): required lists unknown keys") }
                 }
+                if dict["anyOf"] != nil { nullableFields += 1 }
                 if dict["anyOf"] != nil, dict["type"] != nil || dict["properties"] != nil {
                     problems.append("\(path): anyOf mixed with type/properties")
                 }
@@ -189,6 +191,8 @@ struct ClaudeExtractorTests {
         }
         walk(ClaudeExtractor.outputSchema, "$")
         #expect(problems.isEmpty, "\(problems)")
+        // Beyond 16 the API rejects the whole request, which would stop every analysis.
+        #expect(nullableFields <= 16)
         let props = ClaudeExtractor.outputSchema["properties"] as? [String: Any]
         let events = (props?["event_type"] as? [String: Any])?["enum"] as? [String]
         #expect(events?.count == EventType.allCases.count)

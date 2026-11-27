@@ -23,6 +23,10 @@ struct DashboardView: View {
         let followUps = followUps
         return ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                if !model.pendingActions.isEmpty {
+                    ActionCard(onOpen: { detail = $0 }, onSeeAll: { sidebar = .actions })
+                }
+
                 HStack(spacing: 14) {
                     StatCard(title: "Open", value: open.count, systemImage: "briefcase", tint: .blue) { sidebar = .all }
                     StatCard(title: "Need follow-up", value: followUps.count, systemImage: "bell.badge", tint: .orange) { sidebar = .followUp }
@@ -259,6 +263,9 @@ struct PipelineCard: View {
                 Text(o.displayCompany).font(.callout.weight(.semibold)).lineLimit(1)
                     .foregroundStyle(o.company == nil ? .secondary : .primary)
                 Spacer(minLength: 4)
+                if model.pendingAction(for: o) != nil {
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).imageScale(.small)
+                }
                 if model.followUpStatus(for: o).needsFollowUp {
                     Image(systemName: "bell.badge.fill").foregroundStyle(.orange).imageScale(.small)
                 }

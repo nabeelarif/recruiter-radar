@@ -34,7 +34,7 @@ private let notFound = #"{"error":{"code":404,"status":"NOT_FOUND"}}"#
 
 @Suite("Regression: sync")
 struct SyncRegressionTests {
-    let account = GmailAccountConfig(email: "me@gmail.com")
+    let account = GmailAccountConfig(email: "me@gmail.com", checkAllMail: false)
     let now = Date(timeIntervalSince1970: 1_795_000_000)
 
     func engine(_ http: MockHTTPClient, _ store: RadarStore) -> SyncEngine {

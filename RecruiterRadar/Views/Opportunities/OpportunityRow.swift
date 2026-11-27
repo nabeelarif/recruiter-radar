@@ -24,6 +24,10 @@ struct OpportunityRow: View {
                 Text(o.displayTitle).font(.subheadline).lineLimit(1)
                 HStack(spacing: 6) {
                     StageBadge(stage: stage)
+                    if let action = model.pendingAction(for: o) {
+                        Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).imageScale(.small)
+                            .help("Needs your action: \(action.request.kind.title)")
+                    }
                     if status.needsFollowUp {
                         Image(systemName: "bell.badge.fill").foregroundStyle(.orange).imageScale(.small)
                             .help("Needs follow-up")

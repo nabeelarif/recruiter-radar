@@ -14,7 +14,8 @@ public struct PrefilterResult: Equatable, Sendable {
 /// Tuned to be generous: a false positive costs one API call, a false negative loses an opportunity.
 public enum PreFilter {
     /// Bump when rules change so previously rejected mail is re-evaluated (locally, for free).
-    public static let version = 1
+    /// 2: Google's "Invitation from an unknown sender" invites, and mail from people who've sent job mail before.
+    public static let version = 2
     public static let threshold = 3
 
     static let linkedInMessageSenders: Set<String> = [
@@ -55,7 +56,21 @@ public enum PreFilter {
         ("people you may know", -5), ("viewed your profile", -2), ("congratulate", -3),
     ]
 
-    public static func evaluate(_ m: EmailMessage, jobThreads: Set<String> = []) -> PrefilterResult {
+    /// Recognised from the subject too: the headers-only download doesn't always show an attached invite.
+    static func isCalendarInvite(_ m: EmailMessage) -> Bool {
+        let subject = m.subject.lowercased()
+        return m.hasCalendarInvite || m.from.email.hasPrefix("calendar-notification")
+            || ["invitation:", "invitation from an unknown sender:", "updated invitation", "new event:"].contains(where: subject.hasPrefix)
+    }
+
+    /// An address that belongs to one person, so an earlier job email from it says something about the next one.
+    /// Shared and automated senders (LinkedIn, applicant tracking systems, no-reply) send all sorts of mail.
+    static func isPersonSender(_ address: EmailAddress) -> Bool {
+        !OpportunityMatcher.isAutomated(address.email) && !address.domain.hasSuffix("linkedin.com") && !isATSDomain(address.domain)
+    }
+
+    /// `jobSenders`: people who have already sent job mail to this account.
+    public static func evaluate(_ m: EmailMessage, jobThreads: Set<String> = [], jobSenders: Set<String> = []) -> PrefilterResult {
         var score = 0
         var reasons: [String] = []
         func add(_ n: Int, _ why: String) { score += n; reasons.append("\(n > 0 ? "+" : "")\(n) \(why)") }
@@ -65,6 +80,11 @@ public enum PreFilter {
         }
         if jobThreads.contains(m.threadId) {
             add(10, "reply in a job thread")
+        }
+
+        // Their calendar invite or "does Friday work?" often has none of the keywords below.
+        if jobSenders.contains(m.from.email) {
+            add(6, "sender of earlier job mail")
         }
 
         let domain = m.from.domain
@@ -88,9 +108,7 @@ public enum PreFilter {
         if isATS {
             add(4, "applicant tracking system")
         }
-        let isCalendar = m.hasCalendarInvite || local.hasPrefix("calendar-notification")
-            || ["invitation:", "updated invitation", "new event:"].contains(where: subject.hasPrefix)
-        if isCalendar { add(2, "calendar invite") }
+        if isCalendarInvite(m) { add(2, "calendar invite") }
         if !personalDomains.contains(domain), ["staff", "talent", "recruit", "hire", "careers", "consult", "infotech", "search"].contains(where: domain.contains) {
             add(2, "staffing-style domain")
         }

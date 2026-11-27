@@ -22,13 +22,23 @@ public struct ClaudeExtractor: Sendable {
 
     public func extract(_ message: EmailMessage) async throws -> Extraction {
         let prompt = EmailPreparer.prompt(for: message, timeZone: timeZone)
+        let result: Extraction
         do {
-            return try await attempt(prompt: prompt, correction: nil)
+            result = try await attempt(prompt: prompt, correction: nil)
         } catch ExtractionError.invalid(let why) {
-            return try await attempt(prompt: prompt, correction: why)
+            result = try await attempt(prompt: prompt, correction: why)
         } catch ExtractionError.noToolCall {
-            return try await attempt(prompt: prompt, correction: "it contained no JSON object")
+            result = try await attempt(prompt: prompt, correction: "it contained no JSON object")
         }
+        return Self.droppingUnseenActionLink(result, prompt: prompt)
+    }
+
+    /// The app offers this link as a button, so it must be one the email really contains, not one the model made up.
+    static func droppingUnseenActionLink(_ e: Extraction, prompt: String) -> Extraction {
+        guard let link = e.action?.link, !prompt.contains(link) else { return e }
+        var out = e
+        out.action?.link = nil
+        return out
     }
 
     private func attempt(prompt: String, correction: String?) async throws -> Extraction {
@@ -45,7 +55,8 @@ public struct ClaudeExtractor: Sendable {
         do {
             do {
                 (data, _) = try await retry.run(http, req)
-            } catch let e as HTTPError where e.status == 400 && e.body.contains("output_config") {
+            } catch let e as HTTPError where e.status == 400
+                        && (e.body.contains("output_config") || e.body.contains("too complex")) {
                 // Model/API doesn't accept structured outputs: ask for plain JSON; local validation still applies.
                 req.httpBody = try Self.requestBody(model: model, prompt: prompt, correction: correction, structured: false)
                 (data, _) = try await retry.run(http, req)
@@ -71,6 +82,14 @@ public struct ClaudeExtractor: Sendable {
     - event_type is what THIS email does. A first pitch is initial_outreach; a follow-up that mainly adds the JD, rate or details is job_details_shared;
       asking the candidate to confirm/sign exclusivity is rtr_requested; confirming it is in place is rtr_signed; "I submitted you"/"your profile is with the client" is submitted_to_client;
       setting a time is interview_scheduled (with interview_round when inferable: 1 for first/screen, 2, 3…); feedback after an interview is interview_completed.
+      interview_invitation is an invitation to an interview or screening call as the next step in a specific application or conversation, with no time fixed yet \
+    (a booking link, or "what times work for you?"). Use it even if this is the first email from that person. A cold pitch that only offers a chat about a role is still initial_outreach.
+    - action_required is what this email directly asks the candidate to do so that their application can move forward. The app reminds the candidate until it's done, \
+    so a missed request can cost them an interview, and a false one is noise. kind: schedule (choose or propose a time), reply (answer questions or confirm something), \
+    assessment (a test or take-home task), send_documents (resume, references, ID), sign (right to represent, offer or other form), other. \
+    Use kind "none" with empty strings when nothing is needed: cold pitches asking about interest, job alerts, application acknowledgements, "we'll be in touch", \
+    confirmations of something already arranged, and optional surveys. link: the URL from the email used to do it, copied exactly. \
+    deadline: only if the email states one, as ISO-8601 with UTC offset, resolved against the Date header.
     - meeting.start: ISO-8601 with UTC offset. Resolve relative dates ("tomorrow at 2pm ET") against the email's Date header. Omit meeting if no concrete time.
     - role_fingerprint: 8–20 words capturing the role's distinctive details (domain, stack, seniority, client industry, duration) — used to spot the same job pitched by different agencies.
     - Never invent facts. Use null when something isn't stated.
@@ -103,6 +122,18 @@ public struct ClaudeExtractor: Sendable {
             "required": ["name", "email", "agency"],
             "additionalProperties": false,
         ]
+        // Plain strings with "" for absent: structured outputs allow only 16 nullable fields, and these would exceed it.
+        let action: [String: Any] = [
+            "type": "object",
+            "properties": [
+                "kind": ["type": "string", "enum": ["none"] + ActionKind.allCases.map(\.rawValue)],
+                "description": ["type": "string", "description": "What to do, in a few words, or empty"],
+                "link": ["type": "string", "description": "URL copied from the email, or empty"],
+                "deadline": ["type": "string", "description": "ISO-8601 date-time with UTC offset, or empty"],
+            ],
+            "required": ["kind", "description", "link", "deadline"],
+            "additionalProperties": false,
+        ]
         let properties: [String: Any] = [
             "is_job_related": ["type": "boolean"],
             "confidence": ["type": "number", "description": "0 to 1"],
@@ -117,6 +148,7 @@ public struct ClaudeExtractor: Sendable {
             "meeting": ["anyOf": [meeting, ["type": "null"]], "description": "Concrete scheduled time, or null"],
             "summary": nullable("string", "One short sentence describing what this email says"),
             "role_fingerprint": nullable("string", "8–20 distinctive words about the role"),
+            "action_required": action,
         ]
         return [
             "type": "object",
@@ -133,7 +165,7 @@ public struct ClaudeExtractor: Sendable {
         }
         var body: [String: Any] = [
             "model": model,
-            "max_tokens": 1_500,
+            "max_tokens": 4_000,   // a ceiling that also covers thinking; answers are much shorter
             "system": systemPrompt,
             "messages": [["role": "user", "content": content]],
         ]

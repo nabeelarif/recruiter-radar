@@ -36,10 +36,12 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    func deliver(opportunities: [Opportunity], followUp: [String: FollowUpStatus], interviews: [UpcomingInterview]) async {
+    func deliver(opportunities: [Opportunity], followUp: [String: FollowUpStatus], interviews: [UpcomingInterview],
+                 actions: [PendingAction]) async {
         guard await center.notificationSettings().authorizationStatus == .authorized else { return }
+        await withdraw(allBut: actions)
         let plan = NotificationPlanner.plan(opportunities: opportunities, followUp: followUp, interviews: interviews,
-                                            alreadySent: sent, now: .now)
+                                            actions: actions, alreadySent: sent, now: .now)
         var sentNow = sent
         for n in plan {
             let content = UNMutableNotificationContent()
@@ -61,6 +63,15 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
             }
         }
         sent = sentNow
+    }
+
+    /// Removes notices about requests that are no longer open, including ones still waiting for morning.
+    private func withdraw(allBut actions: [PendingAction]) async {
+        let waiting = NotificationPlanner.staleActionIDs(await center.pendingNotificationRequests().map(\.identifier), open: actions)
+        let shown = NotificationPlanner.staleActionIDs(await center.deliveredNotifications().map(\.request.identifier), open: actions)
+        center.removePendingNotificationRequests(withIdentifiers: waiting)
+        center.removeDeliveredNotifications(withIdentifiers: shown)
+        sent.subtract(waiting)   // never seen, so it can be sent again if the request comes back
     }
 
     func clearAll() {

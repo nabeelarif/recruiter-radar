@@ -4,9 +4,9 @@ import Testing
 
 @Suite("GmailQueryBuilder")
 struct GmailQueryBuilderTests {
-    @Test func inboxOnlyByDefault() {
+    @Test func inboxOnlyWhenNotCheckingAllMail() {
         let after = Date(timeIntervalSince1970: 1_780_000_000)
-        let q = GmailQueryBuilder.query(for: GmailAccountConfig(email: "a@gmail.com"), after: after)
+        let q = GmailQueryBuilder.query(for: GmailAccountConfig(email: "a@gmail.com", checkAllMail: false), after: after)
         #expect(q == "after:1780000000 in:inbox")
     }
 

@@ -28,15 +28,16 @@ In Xcode: *Product ▸ Scheme ▸ Edit Scheme… ▸ Run ▸ Arguments* and add 
 
 ## What it does
 
-- **Connects several Gmail accounts** (read-only). Each account has its own labels and an optional extra Gmail search.
-- **Syncs** at launch, on a timer and with **Sync Now** (⌘R). The first sync covers your look-back window. After that the Gmail History API fetches only what's new, including older mail you've since given a tracked label or moved out of Spam. Big first syncs are paced under Gmail's per-user quota (≈250 messages/min) and resume if interrupted.
+- **Connects several Gmail accounts** (read-only). Each account checks all mail by default, including archived mail and mail that Gmail filters move out of the Inbox (not Spam, Bin, Drafts or Sent). Turn **Check all mail** off to limit it to chosen labels and an optional extra Gmail search. Accounts saved with custom labels or a search keep them.
+- **Syncs** at launch, on a timer and with **Sync Now** (⌘R). The first sync covers your look-back window, and runs again if you change what an account checks. After that the Gmail History API fetches only what's new, including mail you've since moved out of Spam or, when checking labels, given a tracked label. With *Only download job-related mail* on and **Check all mail** on, new mail outside the Inbox is saved only if it passes the local pre-filter or belongs to a job thread. Big first syncs are paced under Gmail's per-user quota (≈250 messages/min) and resume if interrupted.
 - **Detects recruiter mail in two steps:**
-  1. A local pre-filter scores sender patterns (LinkedIn InMail vs. job alerts, ATS systems, calendar invites, staffing domains) and keywords (RTR, C2C, interview, Calendly/Teams/Zoom/Meet…). Most mail never leaves your Mac.
+  1. A local pre-filter scores sender patterns (LinkedIn InMail vs. job alerts, ATS systems, calendar invites, staffing domains, people who've sent you job mail before) and keywords (RTR, C2C, interview, Calendly/Teams/Zoom/Meet…). Most mail never leaves your Mac.
   2. Candidates are sent to Claude with a strict JSON schema. The app validates every answer itself and retries once with the error. Results are cached per message, so nothing is processed twice.
 - **Groups emails into opportunities.** It links by Gmail thread, by the same recruiter re-pitching a similar role (including LinkedIn's shortened names), by a colleague at the same agency, and by direct-application ATS emails for the same company and role. Your own replies in those threads are fetched too.
-- **Stages:** Outreach → Discussing → RTR → Submitted → Interview 1/2/3+ → Offer, plus Rejected, Withdrawn and Gone quiet. The stage is inferred from the emails and never moves backwards. Change it by hand from the stage menu or by dragging a card on the Dashboard board. A manual stage sticks until a newer email clearly moves things on.
+- **Needs your action:** when an email asks you to do something before your application can move on (book a time, reply, complete an assessment, send documents, sign), it's listed at the top of the Dashboard with any link and deadline from the email. It clears when you reply, when a later email overtakes it (such as a confirmed interview time), or when you click **Done**; a booking made through a link may not be detected. Requests older than 30 days drop off unless their deadline is still ahead. With notifications on, you're told when one arrives and then daily for 7 days. **Settings ▸ General ▸ Check Now** looks for requests in recent emails analysed by an older version, at about one API request per email.
+- **Stages:** Outreach → Discussing → RTR → Submitted → Interview 1/2/3+ → Offer, plus Rejected, Withdrawn and Gone quiet. An invitation to interview counts as Interview even before a time is set. The stage is inferred from the emails and never moves backwards. Change it by hand from the stage menu or by dragging a card on the Dashboard board. A manual stage sticks until a newer email clearly moves things on.
 - **Possible duplicates:** the same job pitched by different agencies is grouped with a confidence level. That means the same or a similar company + title + location, or, for "undisclosed client" roles, a similar role description. **Merge** or **These Are Different** is remembered.
-- **Follow-ups:** an opportunity needs follow-up when you sent the last message, or an interview happened and nothing has arrived since, for N business days (default 5). It's *Gone quiet* after M days (default 21). Neither applies while an interview is still ahead, and the days count from when it ends. Optional macOS notifications cover follow-ups (daytime only) and interviews tomorrow (at 6 pm the evening before).
+- **Follow-ups:** an opportunity needs follow-up when you sent the last message, or an interview happened and nothing has arrived since, for N business days (default 5). It's *Gone quiet* after M days (default 21). Neither applies while an interview is still ahead, and the days count from when it ends. Optional macOS notifications cover requests, follow-ups (daytime only) and interviews tomorrow (at 6 pm the evening before).
 - **Your edits are safe.** Notes, merges, splits and manual stages are stored separately and reapplied whenever opportunities are rebuilt.
 
 ## Project layout
@@ -71,7 +72,7 @@ scripts/                      Build/test helpers used by run.command
 From the command line:
 
 ```bash
-cd Packages/RecruiterRadarCore && swift test --no-parallel            # core test suite (149 tests)
+cd Packages/RecruiterRadarCore && swift test --no-parallel            # core test suite (203 tests)
 cd ../.. && xcodebuild -project RecruiterRadar.xcodeproj -scheme RecruiterRadar \
   -destination 'platform=macOS' -allowProvisioningUpdates build      # app
 ```
@@ -120,7 +121,7 @@ No redirect URI is needed. Desktop clients accept the loopback address (`http://
 2. Go to **Settings ▸ Billing** and buy some credits. API usage is prepaid and separate from any Claude.ai subscription, and requests fail at a zero balance.
 3. Go to [**Settings ▸ API keys**](https://platform.claude.com/settings/keys) ▸ **Create key**, name it (e.g. "Recruiter Radar") and copy the `sk-ant-…` value. It's only shown once.
 
-**How much will it cost?** Only emails that pass the local pre-filter are sent, and each one is analysed once. A short, bounded extract of it goes to Claude (see [Privacy](#privacy) for exactly what), which returns a short JSON answer. A few hundred recruiter emails is a small, one-time cost, and later syncs only add new mail. The model is configurable in Settings: the default is `claude-sonnet-5-5`, and `claude-haiku-5-5` is cheaper.
+**How much will it cost?** Only emails that pass the local pre-filter are sent, and each one is analysed once unless you ask for recent ones to be checked again. A short, bounded extract of it goes to Claude (see [Privacy](#privacy) for exactly what), which returns a short JSON answer. A few hundred recruiter emails is a small, one-time cost, and later syncs only add new mail. The model is configurable in Settings: the default is `claude-sonnet-5-5`, and `claude-haiku-5-5` is cheaper.
 
 ### 5. Connect everything in the app
 
@@ -154,7 +155,8 @@ The installed-app OAuth flow with PKCE (S256):
 | An account shows an orange dot / **Sign In Again** | The refresh token expired or was revoked. This happens every 7 days while the consent screen is in *Testing*. Sign in again; local data is kept. |
 | "Gmail rate limit — resuming at …" | Normal on a big first sync. The app waits and continues by itself. Turning on *Only download job-related mail* (Settings → General) makes first syncs much smaller. |
 | Emails "couldn't be analysed" | Check the Anthropic key, model and credit balance. Setup errors stop the run early. They, outages and rate limits don't use up an email's retries. An email that fails on its own is retried on later syncs, up to 3 times; after that, **Try Again** appears under the account in Settings → Accounts. |
-| Nothing appears for an account | Check its labels / extra query in Settings → Accounts, and the look-back window. |
+| Nothing appears for an account | Check the look-back window and, if **Check all mail** is off, the labels / extra query in Settings → Accounts. |
+| An email is missing | Check Spam and Bin, which are never scanned. |
 
 ## Privacy
 

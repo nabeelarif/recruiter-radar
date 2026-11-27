@@ -46,7 +46,7 @@ public enum Stage: String, Codable, CaseIterable, Sendable, Hashable {
         case .jobDetailsShared: .discussing
         case .rtrRequested, .rtrSigned: .rtr
         case .submittedToClient: .submitted
-        case .interviewScheduled, .interviewCompleted: interview(round: e.interviewRound)
+        case .interviewInvitation, .interviewScheduled, .interviewCompleted: interview(round: e.interviewRound)
         case .offer: .offer
         case .rejection: .rejected
         case .other: nil

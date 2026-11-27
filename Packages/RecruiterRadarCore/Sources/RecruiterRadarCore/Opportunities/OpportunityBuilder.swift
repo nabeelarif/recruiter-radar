@@ -15,6 +15,8 @@ public struct OpportunityDecisions: Equatable, Sendable {
     /// Notes / stage overrides keyed by any email key in the opportunity.
     public var notes: [String: String] = [:]
     public var stageOverrides: [String: StageOverride] = [:]
+    /// Emails whose request I marked as done.
+    public var handledActions: Set<String> = []
 
     public init() {}
 }

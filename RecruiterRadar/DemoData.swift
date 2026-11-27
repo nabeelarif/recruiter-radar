@@ -27,11 +27,11 @@ enum DemoData {
         }
         func x(_ type: EventType, _ company: String?, _ title: String, _ name: String, _ email: String, _ agency: String?,
                location: String? = nil, mode: WorkMode = .unknown, pay: String? = nil, round: Int? = nil,
-               meeting: Meeting? = nil, summary: String, fingerprint: String? = nil) -> Extraction {
+               meeting: Meeting? = nil, summary: String, fingerprint: String? = nil, action: ActionRequest? = nil) -> Extraction {
             Extraction(isJobRelated: true, confidence: 0.95, recruiterName: name, recruiterEmail: email.isEmpty ? nil : email, agency: agency,
                        company: company, isUndisclosedClient: company == nil, jobTitle: title, location: location, workMode: mode,
                        compensation: pay, eventType: type, interviewRound: round, meeting: meeting, summary: summary,
-                       roleFingerprint: fingerprint)
+                       roleFingerprint: fingerprint, action: action)
         }
 
         // 1. Polar Fintech — moving fast, interview tomorrow.
@@ -103,7 +103,9 @@ enum DemoData {
                   snippet: "Before I submit you, please confirm the right to represent for the Senior iOS role with our banking client.",
                   at: day(-3), x(.rtrRequested, nil, "Senior iOS Developer", omar.1, omar.2, omar.3, location: "Toronto, ON", mode: .hybrid,
                                  pay: "$95/hr inc.", summary: "Omar requests RTR for a confidential banking client.",
-                                 fingerprint: "senior iOS SwiftUI large Canadian bank Toronto hybrid contract mobile banking app"))
+                                 fingerprint: "senior iOS SwiftUI large Canadian bank Toronto hybrid contract mobile banking app",
+                                 action: ActionRequest(kind: .sign, detail: "Confirm the right to represent before Omar can submit you",
+                                                       deadline: day(2, 17))))
         let lena = ("Lena Park <lena@novastaffing.example>", "Lena Park", "lena@novastaffing.example", "Nova Staffing")
         recruiter("undisclosed-b", from: lena.0, subject: "Senior iOS Developer – bank – Toronto hybrid",
                   snippet: "Large Canadian bank needs a Senior iOS dev for their mobile banking app. Hybrid Toronto, $92/hr.",
@@ -142,6 +144,15 @@ enum DemoData {
                   snippet: "Harbor Logistics needs an iOS dev for their driver app. 6 months, remote.",
                   at: day(-6), x(.initialOutreach, "Harbor Logistics", "iOS Developer", "Sam Rivera", "sam@bluewaverecruiting.example", "BlueWave Recruiting",
                                  location: "Remote", mode: .remote, pay: "$85/hr", summary: "Sam pitches a 6-month driver-app contract."))
+
+        // 15. Meridian Maps — invited to book a call.
+        recruiter("meridian", from: "Casey Brooks <casey@meridianmaps.example>", subject: "Next step – Sr. iOS Engineer",
+                  snippet: "Thanks for applying! The next step is a 30 min call with me. Please pick a time.",
+                  at: now.addingTimeInterval(-26 * 3_600), x(.interviewInvitation, "Meridian Maps", "Sr. iOS Engineer", "Casey Brooks",
+                                  "casey@meridianmaps.example", "Meridian Maps", round: 1,
+                                  summary: "Casey invites you to book a 30-minute screening call.",
+                                  action: ActionRequest(kind: .schedule, detail: "Pick a time for a 30-minute call with Casey",
+                                                        link: "https://calendly.example/casey/30min")))
 
         // 14. Vela Travel — interview happened, no news since.
         let ivy = ("Ivy Chen <ivy@velatravel.example>", "Ivy Chen", "ivy@velatravel.example", "Vela Travel")

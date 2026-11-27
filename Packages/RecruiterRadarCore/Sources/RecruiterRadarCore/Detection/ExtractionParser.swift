@@ -93,6 +93,8 @@ public enum ExtractionParser {
         e.compensation = string(o["rate_or_salary"])
         e.summary = string(o["summary"])
         e.roleFingerprint = string(o["role_fingerprint"])
+        e.action = action(o["action_required"], timeZone: timeZone)
+        e.version = Extraction.currentVersion
 
         if let round = o["interview_round"] as? Int {
             guard (1...20).contains(round) else { throw ExtractionError.invalid("interview_round must be 1–20") }
@@ -108,10 +110,30 @@ public enum ExtractionParser {
             let end = string(m["end"]).flatMap { parseDate($0, timeZone: timeZone) }
             e.meeting = Meeting(start: start, end: end, platform: string(m["platform"]), joinURL: string(m["join_url"]))
         }
-        if [.interviewScheduled, .interviewCompleted].contains(event), e.interviewRound == nil {
+        if [.interviewInvitation, .interviewScheduled, .interviewCompleted].contains(event), e.interviewRound == nil {
             e.interviewRound = 1
         }
         return e
+    }
+
+    /// nil when nothing is asked. Lenient on the details: a request with a bad link or date is still a request.
+    static func action(_ v: Any?, timeZone: TimeZone) -> ActionRequest? {
+        guard let a = v as? [String: Any], let raw = string(a["kind"])?.lowercased() else { return nil }
+        let link = string(a["link"]).flatMap { isWebLink($0) ? $0 : nil }
+        let deadline = string(a["deadline"]).flatMap { parseDeadline($0, timeZone: timeZone) }
+        return ActionRequest(kind: ActionKind(rawValue: raw) ?? .other, detail: string(a["description"]),
+                             link: link, deadline: deadline)
+    }
+
+    /// Links come from email text, so nothing but http(s) may be opened.
+    static func isWebLink(_ s: String) -> Bool {
+        guard let url = URL(string: s), let scheme = url.scheme?.lowercased(), url.host()?.isEmpty == false else { return false }
+        return scheme == "https" || scheme == "http"
+    }
+
+    /// A date with no time means by the end of that day.
+    static func parseDeadline(_ s: String, timeZone: TimeZone) -> Date? {
+        parseDate(s.count == 10 ? s + "T23:59" : s, timeZone: timeZone)
     }
 
     static func isUndisclosed(_ s: String) -> Bool {

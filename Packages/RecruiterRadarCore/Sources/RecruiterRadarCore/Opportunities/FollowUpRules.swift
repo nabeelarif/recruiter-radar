@@ -33,7 +33,7 @@ public enum FollowUpRules {
         // Silence starts at the last email, or when the last interview ended if that's later.
         let lastMeetingEnd = meetings.map(\.effectiveEnd).max()
         let quietSince = max(last.date, lastMeetingEnd ?? last.date)
-        let daysSince = calendar.dateComponents([.day], from: calendar.startOfDay(for: quietSince), to: calendar.startOfDay(for: now)).day ?? 0
+        let daysSince = calendar.calendarDays(from: quietSince, to: now)
         if daysSince >= goneQuietDays { return .goneQuiet(since: quietSince) }
 
         var trigger: (Date, String)?
@@ -88,5 +88,12 @@ public enum FollowUpRules {
         }
         .filter { seen.insert($0.id).inserted }
         .sorted { $0.meeting.start < $1.meeting.start }
+    }
+}
+
+extension Calendar {
+    /// How many midnights lie between two moments.
+    func calendarDays(from a: Date, to b: Date) -> Int {
+        dateComponents([.day], from: startOfDay(for: a), to: startOfDay(for: b)).day ?? 0
     }
 }

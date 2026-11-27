@@ -13,8 +13,12 @@ public enum GmailQueryBuilder {
         calendar.date(byAdding: .month, value: -max(1, months), to: now) ?? now
     }
 
+    /// Everything worth looking at. Sent mail is left out; my replies come with their job thread.
+    static let allMailClause = "-in:spam -in:trash -in:draft -in:sent"
+
     /// The part of the query that doesn't depend on time; used to detect config changes.
     public static func scopeClause(for account: GmailAccountConfig) -> String {
+        if account.checkAllMail { return allMailClause }
         var clauses = account.labels.map(labelClause)
         if let extra = account.extraQuery { clauses.append("(\(extra))") }
         return clauses.count == 1 ? clauses[0] : "(" + clauses.joined(separator: " OR ") + ")"

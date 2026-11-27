@@ -63,6 +63,11 @@ struct OpportunityDetailView: View {
             if let last = o.events.last {
                 Button("Open Latest Email in Gmail", systemImage: "arrow.up.right.square") { NSWorkspace.shared.open(last.message.gmailURL) }
             }
+            if let dismissed = model.dismissedAction(for: o) {
+                Button("Restore Request Marked Done", systemImage: "arrow.uturn.backward.circle") {
+                    Task { await model.setActionDone(dismissed, done: false) }
+                }
+            }
             if o.stageOverride != nil {
                 Button("Reset Stage to Automatic", systemImage: "arrow.uturn.backward") { Task { await model.setStage(nil, for: o) } }
             }
@@ -82,6 +87,19 @@ struct OpportunityDetailView: View {
 
     @ViewBuilder
     private func banners(_ o: Opportunity) -> some View {
+        if let action = model.pendingAction(for: o) {
+            Banner(tint: .red, systemImage: "exclamationmark.circle") {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(action.request.kind.title).font(.headline)
+                    if let detail = action.request.detail {
+                        Text(detail).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }
+                    ActionTiming(action: action)
+                }
+            } trailing: {
+                ActionButtons(action: action)
+            }
+        }
         if let next = o.meetings.filter({ !$0.meeting.isOver(at: .now) }).min(by: { $0.meeting.start < $1.meeting.start }) {
             Banner(tint: .blue, systemImage: "calendar.badge.clock") {
                 VStack(alignment: .leading, spacing: 2) {

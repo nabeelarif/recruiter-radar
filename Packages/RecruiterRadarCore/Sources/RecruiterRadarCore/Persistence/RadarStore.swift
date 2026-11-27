@@ -149,13 +149,20 @@ public actor RadarStore {
         let d = FetchDescriptor<ProcessingRecord>(predicate: #Predicate { $0.account == account })
         let current = PreFilter.version
         let done = Set(try modelContext.fetch(d).filter { $0.prefilterVersion == current || $0.extractionJSON != nil }.map(\.gmailID))
-        return try messagesOldestFirst(account: account) { !done.contains($0) }
+        return try messagesOldestFirst(matching: #Predicate { $0.account == account }) { !done.contains($0.gmailID) }
     }
 
     /// Filters on the record before converting, so skipped rows cost no `EmailMessage` copies.
-    private func messagesOldestFirst(account: String, where include: (_ gmailID: String) -> Bool) throws -> [EmailMessage] {
-        let d = FetchDescriptor<MessageRecord>(predicate: #Predicate { $0.account == account }, sortBy: [SortDescriptor(\.date)])
-        return try modelContext.fetch(d).filter { include($0.gmailID) }.map(\.message)
+    private func messagesOldestFirst(matching predicate: Predicate<MessageRecord>,
+                                     where include: (MessageRecord) -> Bool) throws -> [EmailMessage] {
+        let d = FetchDescriptor<MessageRecord>(predicate: predicate, sortBy: [SortDescriptor(\.date)])
+        return try modelContext.fetch(d).filter(include).map(\.message)
+    }
+
+    private func jobRecords(account: String) throws -> [ProcessingRecord] {
+        try modelContext.fetch(FetchDescriptor<ProcessingRecord>(predicate: #Predicate {
+            $0.account == account && $0.isJobRelated == true
+        }))
     }
 
     /// Candidates still waiting for (or retrying) extraction.
@@ -168,7 +175,7 @@ public actor RadarStore {
         guard !ids.isEmpty else { return [] }
         // Emails that failed before go last, so a few that always fail can't hold up the rest.
         let failedBefore = Set(records.filter { $0.lastError != nil }.map(\.gmailID))
-        let pending = try messagesOldestFirst(account: account) { ids.contains($0) }
+        let pending = try messagesOldestFirst(matching: #Predicate { $0.account == account }) { ids.contains($0.gmailID) }
         return pending.filter { !failedBefore.contains($0.id) } + pending.filter { failedBefore.contains($0.id) }
     }
 
@@ -209,12 +216,16 @@ public actor RadarStore {
 
     public func recordExtraction(account: String, id: String, extraction: Extraction, model: String, at date: Date = .now) throws {
         guard let r = try processingRecord(account: account, id: id) else { return }
-        r.extractionJSON = try JSONEncoder().encode(extraction)
         r.isJobRelated = extraction.isJobRelated
+        r.attempts += 1
+        try save(extraction, on: r, model: model, at: date)
+    }
+
+    private func save(_ extraction: Extraction, on r: ProcessingRecord, model: String, at date: Date) throws {
+        r.extractionJSON = try JSONEncoder().encode(extraction)
         r.model = model
         r.extractedAt = date
         r.lastError = nil
-        r.attempts += 1
         try modelContext.save()
     }
 
@@ -225,10 +236,56 @@ public actor RadarStore {
         try modelContext.save()
     }
 
+    /// People who have sent job mail to this account. Leaves out shared and automated addresses,
+    /// and my own connected accounts, which forward all sorts of mail.
+    public func jobSenders(account: String) throws -> Set<String> {
+        let jobIDs = try jobRecords(account: account).map(\.gmailID)
+        guard !jobIDs.isEmpty else { return [] }
+        var d = FetchDescriptor<MessageRecord>(predicate: #Predicate { $0.account == account && jobIDs.contains($0.gmailID) })
+        d.propertiesToFetch = [\.fromEmail]
+        let mine = Set(try modelContext.fetch(FetchDescriptor<SyncStateRecord>()).map(\.account) + [account])
+        return Set(try modelContext.fetch(d).map(\.fromEmail))
+            .subtracting(mine)
+            .filter { PreFilter.isPersonSender(EmailAddress(email: $0)) }
+    }
+
+    /// Mail from these senders that the pre-filter turned down. Oldest first.
+    public func rejectedMessages(account: String, from senders: Set<String>) throws -> [EmailMessage] {
+        guard !senders.isEmpty else { return [] }
+        let d = FetchDescriptor<ProcessingRecord>(predicate: #Predicate {
+            $0.account == account && !$0.prefilterPassed && $0.extractionJSON == nil
+        })
+        let rejected = Set(try modelContext.fetch(d).map(\.gmailID))
+        let addresses = Array(senders)
+        return try messagesOldestFirst(matching: #Predicate { $0.account == account && addresses.contains($0.fromEmail) }) {
+            rejected.contains($0.gmailID)
+        }
+    }
+
+    /// Job emails dated `since` or later that were analysed by an older version of the analysis. Oldest first.
+    public func recheckCandidates(account: String, since: Date) throws -> [EmailMessage] {
+        let outdated = Set(try jobRecords(account: account)
+            .filter { extraction($0)?.needsRecheck == true }
+            .map(\.gmailID))
+        guard !outdated.isEmpty else { return [] }
+        return try messagesOldestFirst(matching: #Predicate { $0.account == account && $0.date >= since }) {
+            outdated.contains($0.gmailID)
+        }
+    }
+
+    /// Saves a second analysis. If it now calls the email unrelated, the old result stays,
+    /// so a re-check can't make an opportunity (and my notes on it) disappear.
+    public func recordRecheck(account: String, id: String, extraction new: Extraction, model: String, at date: Date = .now) throws {
+        guard let r = try processingRecord(account: account, id: id) else { return }
+        var result = new
+        if !new.isJobRelated, let old = extraction(r) { result = old }
+        result.version = Extraction.currentVersion
+        try save(result, on: r, model: model, at: date)
+    }
+
     /// Thread IDs that already contain a job-related email (replies in them skip the keyword test).
     public func jobThreadIDs(account: String) throws -> Set<String> {
-        let d = FetchDescriptor<ProcessingRecord>(predicate: #Predicate { $0.account == account && $0.isJobRelated == true })
-        return Set(try modelContext.fetch(d).map(\.threadID))
+        Set(try jobRecords(account: account).map(\.threadID))
     }
 
     /// Newest first.
@@ -285,6 +342,7 @@ public actor RadarStore {
                 let parts = r.subject.components(separatedBy: "&&")
                 if parts.count == 2 { d.different.insert(.init(parts[0], parts[1])) }
             case "detach": d.detached.insert(r.subject)
+            case "actionDone": d.handledActions.insert(r.subject)
             case "note": d.notes[r.subject] = r.value
             case "stage": if let s = Stage(rawValue: r.value) { d.stageOverrides[r.subject] = StageOverride(stage: s, at: r.date) }
             default: break
@@ -333,6 +391,15 @@ public actor RadarStore {
             try removeDecision(kind: "note", subject: anchor)
         } else {
             try putDecision(kind: "note", subject: anchor, value: text, date: date)
+        }
+    }
+
+    /// Marks the request in one email as done, or brings it back.
+    public func recordActionDone(_ messageKey: String, done: Bool = true, at date: Date = .now) throws {
+        if done {
+            try putDecision(kind: "actionDone", subject: messageKey, value: "1", date: date)
+        } else {
+            try removeDecision(kind: "actionDone", subject: messageKey)
         }
     }
 
