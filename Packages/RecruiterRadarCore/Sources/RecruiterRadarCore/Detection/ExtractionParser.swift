@@ -6,11 +6,12 @@ public enum ExtractionError: Error, Equatable, Sendable, LocalizedError {
     case missingAPIKey
     case api(status: Int, message: String)
 
-    /// Errors that mean the request itself is wrong (bad key, model name, request shape) — retrying each email won't help.
+    /// Errors that mean the setup is wrong (bad key, model name) — retrying each email won't help.
+    /// A 400 can also be caused by one email, so the pipeline judges those separately.
     public var isConfigurationError: Bool {
         switch self {
         case .missingAPIKey: true
-        case .api(let status, _): [400, 401, 403, 404].contains(status)
+        case .api(let status, _): [401, 403, 404].contains(status)
         default: false
         }
     }

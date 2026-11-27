@@ -29,7 +29,11 @@ struct AccountsSettingsView: View {
                         }
                         Spacer()
                         Button("Add Gmail Account…") { model.beginAddAccount() }
-                            .disabled(!model.isGoogleConfigured || model.isSigningIn)
+                            .disabled(model.isDemo || !model.isGoogleConfigured || model.isSigningIn)
+                    }
+                    if model.isDemo {
+                        Text("Demo mode doesn't connect to Google.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     if !model.isGoogleConfigured {
                         Text("Add your Google OAuth client ID and secret under API Keys first.")
@@ -64,6 +68,16 @@ private struct AccountRow: View {
                 }
                 Button("Sync") { Task { await model.sync(account) } }.disabled(status.isSyncing)
                 Button("Remove…", role: .destructive) { confirmRemove = true }
+            }
+            if let exhausted = model.exhaustedCounts[account.email], exhausted > 0 {
+                HStack {
+                    Label("\(exhausted) email(s) couldn't be analysed after \(ExtractionPipeline.maxAttempts) tries.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                    Spacer()
+                    Button("Try Again") { Task { await model.retryFailedAnalysis(account.email) } }
+                        .controlSize(.small).disabled(status.isSyncing)
+                }
             }
             LabeledContent("Labels") {
                 TextField("", text: $labelsText, prompt: Text("INBOX, Job Search"))

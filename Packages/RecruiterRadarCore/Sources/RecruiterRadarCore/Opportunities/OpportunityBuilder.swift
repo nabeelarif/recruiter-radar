@@ -33,6 +33,8 @@ public enum OpportunityBuilder {
 
         let sorted = items.sorted(by: { ($0.message.date, $0.message.id) < ($1.message.date, $1.message.id) })
         var threadFollowers: [TimelineEvent] = []
+        // Where a thread's replies go if its only recruiter emails were split out.
+        var splitOwner: [String: Int] = [:]
 
         // Pass 1: recruiter emails create and link opportunities.
         for item in sorted {
@@ -45,6 +47,7 @@ public enum OpportunityBuilder {
 
             if decisions.detached.contains(ev.key) {
                 opps.append(newOpportunity(ev, e))
+                if splitOwner[ev.threadKey] == nil { splitOwner[ev.threadKey] = opps.count - 1 }
             } else if let i = OpportunityMatcher.match(ev, e, threadOwner: threadOwner, in: opps) {
                 absorb(&opps[i], ev, e)
                 if threadOwner[ev.threadKey] == nil { threadOwner[ev.threadKey] = i }
@@ -56,7 +59,7 @@ public enum OpportunityBuilder {
 
         // Pass 2: my emails (and unanalysed ones) join their thread's opportunity — even if I wrote first.
         for ev in threadFollowers {
-            if let i = threadOwner[ev.threadKey] { opps[i].events.append(ev) }
+            if let i = threadOwner[ev.threadKey] ?? splitOwner[ev.threadKey] { opps[i].events.append(ev) }
         }
 
         applyMerges(&opps, decisions.merges)
@@ -65,7 +68,9 @@ public enum OpportunityBuilder {
             opps[i].events.sort { $0.date < $1.date }
             opps[i].computedStage = StageRules.computedStage(opps[i].events)
             let keys = opps[i].messageKeys
-            opps[i].notes = decisions.notes.first(where: { keys.contains($0.key) })?.value ?? ""
+            // A merge can bring several notes together. Show them all (oldest email first): saving an edit
+            // replaces every one of them, so a hidden note would be lost.
+            opps[i].notes = opps[i].events.compactMap { decisions.notes[$0.key] }.joined(separator: "\n\n")
             opps[i].stageOverride = decisions.stageOverrides.filter { keys.contains($0.key) }.values.max(by: { $0.at < $1.at })
         }
         return opps.sorted { $0.lastActivity > $1.lastActivity }
@@ -101,10 +106,8 @@ public enum OpportunityBuilder {
     static func applyMerges(_ opps: inout [Opportunity], _ merges: [String: String]) {
         guard !merges.isEmpty else { return }
         var changed = true
-        var guardCount = 0
-        while changed && guardCount < 100 {
+        while changed {   // ends: every pass that continues has removed an opportunity
             changed = false
-            guardCount += 1
             for (from, into) in merges {
                 guard let src = opps.firstIndex(where: { $0.contains(messageKey: from) }),
                       let dst = opps.firstIndex(where: { $0.contains(messageKey: into) }), src != dst else { continue }

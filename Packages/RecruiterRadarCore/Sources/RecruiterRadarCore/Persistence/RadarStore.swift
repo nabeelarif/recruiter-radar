@@ -163,9 +163,29 @@ public actor RadarStore {
         let d = FetchDescriptor<ProcessingRecord>(predicate: #Predicate {
             $0.account == account && $0.prefilterPassed && $0.extractionJSON == nil && $0.attempts < maxAttempts
         })
-        let ids = Set(try modelContext.fetch(d).map(\.gmailID))
+        let records = try modelContext.fetch(d)
+        let ids = Set(records.map(\.gmailID))
         guard !ids.isEmpty else { return [] }
-        return try messagesOldestFirst(account: account) { ids.contains($0) }
+        // Emails that failed before go last, so a few that always fail can't hold up the rest.
+        let failedBefore = Set(records.filter { $0.lastError != nil }.map(\.gmailID))
+        let pending = try messagesOldestFirst(account: account) { ids.contains($0) }
+        return pending.filter { !failedBefore.contains($0.id) } + pending.filter { failedBefore.contains($0.id) }
+    }
+
+    /// Candidates that failed `maxAttempts` times and won't be tried again unless reset.
+    private func exhaustedRecords(account: String, maxAttempts: Int) -> FetchDescriptor<ProcessingRecord> {
+        FetchDescriptor<ProcessingRecord>(predicate: #Predicate {
+            $0.account == account && $0.prefilterPassed && $0.extractionJSON == nil && $0.attempts >= maxAttempts
+        })
+    }
+
+    public func exhaustedExtractionCount(account: String, maxAttempts: Int) throws -> Int {
+        try modelContext.fetchCount(exhaustedRecords(account: account, maxAttempts: maxAttempts))
+    }
+
+    public func retryExhaustedExtractions(account: String, maxAttempts: Int) throws {
+        for r in try modelContext.fetch(exhaustedRecords(account: account, maxAttempts: maxAttempts)) { r.attempts = 0 }
+        try modelContext.save()
     }
 
     public func recordPrefilter(_ m: EmailMessage, result: PrefilterResult) throws {
@@ -198,10 +218,10 @@ public actor RadarStore {
         try modelContext.save()
     }
 
-    public func recordExtractionFailure(account: String, id: String, error: String) throws {
+    public func recordExtractionFailure(account: String, id: String, error: String, countsAsAttempt: Bool = true) throws {
         guard let r = try processingRecord(account: account, id: id) else { return }
         r.lastError = error
-        r.attempts += 1
+        if countsAsAttempt { r.attempts += 1 }
         try modelContext.save()
     }
 
@@ -327,7 +347,12 @@ public actor RadarStore {
         try modelContext.delete(model: MessageRecord.self, where: #Predicate { $0.account == account })
         try modelContext.delete(model: SyncStateRecord.self, where: #Predicate { $0.account == account })
         try modelContext.delete(model: ProcessingRecord.self, where: #Predicate { $0.account == account })
-        let prefix = account + "|"
+        try clearThreadBackfill(account: account)
+    }
+
+    /// Forgets which threads were fetched, so the next run looks at them all again.
+    public func clearThreadBackfill(account: String) throws {
+        let prefix = TimelineEvent.threadKey(account: account, threadID: "")
         try modelContext.delete(model: ThreadBackfillRecord.self, where: #Predicate { $0.key.starts(with: prefix) })
         try modelContext.save()
     }

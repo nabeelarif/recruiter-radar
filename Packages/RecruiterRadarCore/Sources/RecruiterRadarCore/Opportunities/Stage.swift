@@ -68,7 +68,9 @@ public enum StageRules {
         var rejectedAt: Date?
         for ev in events.sorted(by: { $0.date < $1.date }) {
             if ev.isFromMe {
-                if best == .outreach { best = .discussing; bestDate = ev.date }
+                // Answering a rejection doesn't reopen it; only the recruiter moving things on does.
+                let isRejected = rejectedAt.map { $0 >= bestDate } ?? false
+                if best == .outreach, !isRejected { best = .discussing; bestDate = ev.date }
                 continue
             }
             guard let e = ev.extraction, let s = Stage.from(e) else { continue }

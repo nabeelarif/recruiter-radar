@@ -4,12 +4,22 @@ import RecruiterRadarCore
 
 /// Delivers what `NotificationPlanner` decides; remembers what was sent so nothing repeats.
 @MainActor
-final class NotificationService {
+final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     private let center = UNUserNotificationCenter.current()
     private let defaults: UserDefaults
     private let sentKey = "rr.notifications.sent.v1"
 
-    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        super.init()
+        center.delegate = self   // set at launch, before anything can be delivered
+    }
+
+    /// macOS stays silent about notifications from the frontmost app unless asked to show them.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
+    }
 
     private var sent: Set<String> {
         get { Set(defaults.stringArray(forKey: sentKey) ?? []) }

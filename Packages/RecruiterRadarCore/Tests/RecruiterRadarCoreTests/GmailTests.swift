@@ -153,16 +153,16 @@ struct GmailClientTests {
             return (200, Data(json.utf8), [:])
         }
         let client = GmailClient(account: "a@gmail.com", http: http, tokens: StaticTokenSource("t"), retry: noSleepRetry)
-        let r = try await client.messagesAdded(since: "100")
-        #expect(r.refs.map(\.id) == ["n1", "n2"])
+        let r = try await client.changes(since: "100")
+        #expect(r.added.map(\.id) == ["n1", "n2"])
         #expect(r.latestHistoryId == "110")
-        #expect(http.requests.first?.query("historyTypes") == ["messageAdded"])
+        #expect(http.requests.first?.query("historyTypes") == ["messageAdded", "labelAdded", "labelRemoved"])
     }
 
     @Test func expiredHistoryIsReported() async {
         let http = MockHTTPClient()
         http.on("/history", status: 404, json: #"{"error":{"code":404,"status":"NOT_FOUND"}}"#)
         let client = GmailClient(account: "a@gmail.com", http: http, tokens: StaticTokenSource("t"), retry: noSleepRetry)
-        await #expect(throws: GmailError.historyExpired) { try await client.messagesAdded(since: "1") }
+        await #expect(throws: GmailError.historyExpired) { try await client.changes(since: "1") }
     }
 }

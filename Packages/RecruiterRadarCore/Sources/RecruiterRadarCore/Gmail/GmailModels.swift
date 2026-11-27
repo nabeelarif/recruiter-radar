@@ -67,10 +67,28 @@ public struct GmailHistoryList: Decodable, Sendable {
         }
         public let id: String
         public let messagesAdded: [Added]?
+        public let labelsAdded: [GmailLabelChange]?
+        public let labelsRemoved: [GmailLabelChange]?
     }
     public let history: [Record]?
     public let nextPageToken: String?
     public let historyId: String?
+}
+
+/// Labels put on, or taken off, a message that already existed.
+public struct GmailLabelChange: Decodable, Sendable {
+    public let message: GmailMessageRef
+    public let labelIds: [String]?
+}
+
+/// Everything the History API reported since a given point, across all pages.
+public struct GmailChanges: Sendable {
+    public var added: [GmailMessageRef] = []
+    public var labelsAdded: [GmailLabelChange] = []
+    public var labelsRemoved: [GmailLabelChange] = []
+    public var latestHistoryId: String?
+
+    public var isEmpty: Bool { added.isEmpty && labelsAdded.isEmpty && labelsRemoved.isEmpty }
 }
 
 public enum GmailMessageFormat: String, Sendable {

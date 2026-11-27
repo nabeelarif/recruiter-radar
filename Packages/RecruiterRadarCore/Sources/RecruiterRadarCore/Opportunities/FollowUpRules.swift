@@ -26,8 +26,15 @@ public enum FollowUpRules {
         guard !o.stage.isClosed, let last = o.lastEvent else { return .none }
         if o.stage == .goneQuiet { return .goneQuiet(since: o.lastActivity) }
 
-        let daysSince = calendar.dateComponents([.day], from: calendar.startOfDay(for: last.date), to: calendar.startOfDay(for: now)).day ?? 0
-        if daysSince >= goneQuietDays { return .goneQuiet(since: last.date) }
+        // Nothing to chase while an interview is still ahead or under way.
+        let meetings = o.meetings.map(\.meeting)
+        if meetings.contains(where: { !$0.isOver(at: now) }) { return .none }
+
+        // Silence starts at the last email, or when the last interview ended if that's later.
+        let lastMeetingEnd = meetings.map(\.effectiveEnd).max()
+        let quietSince = max(last.date, lastMeetingEnd ?? last.date)
+        let daysSince = calendar.dateComponents([.day], from: calendar.startOfDay(for: quietSince), to: calendar.startOfDay(for: now)).day ?? 0
+        if daysSince >= goneQuietDays { return .goneQuiet(since: quietSince) }
 
         var trigger: (Date, String)?
         if last.isFromMe {
@@ -36,11 +43,8 @@ public enum FollowUpRules {
             trigger = (last.date, "Interview done — no news since")
         }
         // An interview whose time has passed with no email afterwards.
-        if let m = o.meetings.map(\.meeting).filter({ ($0.end ?? $0.start) < now }).max(by: { $0.start < $1.start }) {
-            let end = m.end ?? m.start.addingTimeInterval(3600)
-            if last.date <= end, trigger.map({ $0.0 < end }) ?? true {
-                trigger = (end, "Interview happened — no news since")
-            }
+        if let end = lastMeetingEnd, last.date <= end, trigger.map({ $0.0 < end }) ?? true {
+            trigger = (end, "Interview happened — no news since")
         }
         guard let (since, reason) = trigger else { return .none }
         let due = addBusinessDays(followUpBusinessDays, to: since, calendar: calendar)
@@ -77,7 +81,7 @@ public enum FollowUpRules {
     public static func upcomingInterviews(_ opps: [Opportunity], now: Date) -> [UpcomingInterview] {
         var seen = Set<String>()
         return opps.filter { !$0.stage.isClosed }.flatMap { o in
-            o.meetings.filter { ($0.meeting.end ?? $0.meeting.start) >= now }.map {
+            o.meetings.filter { !$0.meeting.isOver(at: now) }.map {
                 UpcomingInterview(opportunityID: o.id, company: o.displayCompany, title: o.displayTitle,
                                   round: $0.event.extraction?.interviewRound, meeting: $0.meeting)
             }

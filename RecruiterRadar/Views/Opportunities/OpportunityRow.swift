@@ -28,7 +28,7 @@ struct OpportunityRow: View {
                         Image(systemName: "bell.badge.fill").foregroundStyle(.orange).imageScale(.small)
                             .help("Needs follow-up")
                     }
-                    if o.meetings.contains(where: { $0.meeting.start > .now }) {
+                    if o.meetings.contains(where: { !$0.meeting.isOver(at: .now) }) {
                         Image(systemName: "calendar.badge.clock").foregroundStyle(.blue).imageScale(.small)
                             .help("Upcoming interview")
                     }

@@ -1,5 +1,6 @@
 set -o pipefail
 source scripts/env.sh
+mkdir -p .rr
 echo "--- swift test (core)"
 ( cd Packages/RecruiterRadarCore && perl -e "alarm shift; exec @ARGV" 300 swift test --no-parallel > ../../.rr/swifttest.log 2>&1 ); STATUS=$?
 grep -E "error:|✘|Test run with|Expectation failed|recorded an issue" .rr/swifttest.log | grep -v "^Failed frontend" | cut -c1-400 | head -120

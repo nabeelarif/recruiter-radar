@@ -22,16 +22,21 @@ final class AppModel {
             guard settings != oldValue else { return }
             persist()
             if settings.syncIntervalMinutes != oldValue.syncIntervalMinutes { scheduleTimer() }
+            if settings.followUpBusinessDays != oldValue.followUpBusinessDays || settings.goneQuietDays != oldValue.goneQuietDays {
+                Task { await rebuildOpportunities() }
+            }
             if settings.notificationsEnabled && !oldValue.notificationsEnabled {
                 Task { await enableNotifications() }
             } else if !settings.notificationsEnabled && oldValue.notificationsEnabled {
-                notifications.clearAll()
+                notifications?.clearAll()
             }
         }
     }
     var lastError: String?
     var accountStatus: [String: AccountStatus] = [:]
     var messageCounts: [String: Int] = [:]
+    /// Emails per account that failed too often to be tried again without asking.
+    var exhaustedCounts: [String: Int] = [:]
     var isSigningIn = false
     private(set) var secretsRevision = 0
 
@@ -47,7 +52,14 @@ final class AppModel {
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private var started = false
     @ObservationIgnored private let budgets = BudgetRegistry()
-    @ObservationIgnored private let notifications = NotificationService()
+    /// nil in demo mode, so it never touches real notifications.
+    @ObservationIgnored private let notifications: NotificationService?
+    /// Where view preferences live (`@AppStorage`).
+    @ObservationIgnored let uiDefaults: UserDefaults
+    @ObservationIgnored private let work = AccountWorkQueue()
+    @ObservationIgnored private var pendingSyncs: Set<String> = []
+    /// Only the newest rebuild may publish its results.
+    @ObservationIgnored private var rebuildGeneration = 0
     var notificationsDenied = false
     @ObservationIgnored private var retryTasks: [String: Task<Void, Never>] = [:]
     /// When an account's sync is paused for Gmail quota, when it resumes.
@@ -62,10 +74,12 @@ final class AppModel {
     /// `--demo`: fictional data, in-memory store, no Gmail/Claude calls, nothing touches the real Keychain or settings.
     @ObservationIgnored let isDemo: Bool
 
+    private static let demoSuite = "rr.demo"
+
     static func launch(arguments: [String] = CommandLine.arguments) -> AppModel {
         guard arguments.contains("--demo") else { return AppModel() }
-        let defaults = UserDefaults(suiteName: "rr.demo")!
-        defaults.removePersistentDomain(forName: "rr.demo")
+        let defaults = UserDefaults(suiteName: demoSuite)!
+        defaults.removePersistentDomain(forName: demoSuite)
         let secrets = InMemorySecretStore([.oauthClientID: "demo-client.apps.googleusercontent.com",
                                            .oauthClientSecret: "demo", .anthropicAPIKey: "demo"])
         return AppModel(settingsStore: UserDefaultsSettingsStore(defaults: defaults), secrets: secrets, inMemoryStore: true, isDemo: true)
@@ -76,6 +90,8 @@ final class AppModel {
          inMemoryStore: Bool = false,
          isDemo: Bool = false) {
         self.isDemo = isDemo
+        self.notifications = isDemo ? nil : NotificationService()
+        self.uiDefaults = isDemo ? UserDefaults(suiteName: Self.demoSuite)! : .standard
         self.settingsStore = settingsStore
         self.secrets = secrets
         self.settings = settingsStore.load()
@@ -120,7 +136,8 @@ final class AppModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(minutes * 60))
                 guard !Task.isCancelled else { return }
-                await self?.syncAll()
+                // A separate task, so changing the interval doesn't cancel a sync that's under way.
+                await Task { await self?.syncAll() }.value
             }
         }
     }
@@ -145,11 +162,22 @@ final class AppModel {
     }
 
     func sync(_ account: GmailAccountConfig) async {
-        guard !isDemo, let engine else { return }
-        if accountStatus[account.email]?.isSyncing == true { return }
-        retryTasks[account.email]?.cancel()
-        accountStatus[account.email] = .syncing("Starting…")
         let email = account.email
+        // One sync per account at a time, counting one still waiting its turn.
+        guard !isDemo, pendingSyncs.insert(email).inserted else { return }
+        defer { pendingSyncs.remove(email) }
+        retryTasks[email]?.cancel()
+        await work.run(email) { await self.performSync(email) }
+    }
+
+    private func configuredAccount(_ email: String) -> GmailAccountConfig? {
+        settings.accounts.first { $0.email == email }
+    }
+
+    /// Only call through `work`.
+    private func performSync(_ email: String) async {
+        guard let engine, let account = configuredAccount(email) else { return }
+        accountStatus[email] = .syncing("Starting…")
         await budgets.budget(for: email).setOnPause { [weak self] until in
             Task { @MainActor [weak self] in self?.quotaPaused(email, until: until) }
         }
@@ -160,6 +188,8 @@ final class AppModel {
             }
             accountStatus[email] = .ok(.now)
             await extractNewMail(email)
+        } catch where Task.isCancelled {
+            accountStatus[email] = nil
         } catch OAuthError.reauthorizationRequired {
             accountStatus[email] = .needsSignIn
         } catch let error as HTTPError where error.isRateLimit {
@@ -195,14 +225,17 @@ final class AppModel {
 
     /// Pre-filter + Claude extraction for anything new in this account.
     func analyze(_ email: String) async {
-        await extractNewMail(email)
-        await refreshFromStore()
+        await work.run(email) {
+            await self.extractNewMail(email)
+            await self.refreshFromStore()
+        }
     }
 
-    /// `analyze` without the refresh, for `sync`, which refreshes once itself at the end.
+    /// `analyze` without the refresh, for `performSync`, which refreshes once itself at the end.
+    /// Only call through `work`: two runs for one account must never overlap.
     private func extractNewMail(_ email: String) async {
-        guard let store, let makeClient, hasSecret(.anthropicAPIKey) else { return }
-        let model = settings.claudeModel
+        guard !isDemo, configuredAccount(email) != nil, let store, let makeClient, hasSecret(.anthropicAPIKey) else { return }
+        let model = settings.validated().claudeModel   // a cleared model field means the default
         if pipeline?.model != model {
             let secrets = self.secrets
             let extractor = ClaudeExtractor(apiKey: { try secrets.get(.anthropicAPIKey) }, model: model)
@@ -220,8 +253,10 @@ final class AppModel {
                 summary = try await pipeline.run(account: email, progress: report)
             }
             accountStatus[email] = summary.failed > 0
-                ? .error("\(summary.failed) email(s) couldn't be analysed — will retry next sync")
+                ? .error("\(summary.failed) email(s) couldn't be analysed — \(summary.lastFailure ?? "unknown error")")
                 : .ok(.now)
+        } catch where Task.isCancelled {
+            accountStatus[email] = nil
         } catch OAuthError.reauthorizationRequired {
             accountStatus[email] = .needsSignIn
         } catch {
@@ -231,6 +266,17 @@ final class AppModel {
 
     func analyzeAll() async {
         for a in settings.accounts where a.isEnabled { await analyze(a.email) }
+    }
+
+    /// Gives emails that ran out of attempts another go.
+    func retryFailedAnalysis(_ email: String) async {
+        guard let store else { return }
+        do {
+            try await store.retryExhaustedExtractions(account: email, maxAttempts: ExtractionPipeline.maxAttempts)
+        } catch {
+            lastError = error.localizedDescription
+        }
+        await analyze(email)
     }
 
     private func apply(_ p: PipelineProgress) {
@@ -244,8 +290,10 @@ final class AppModel {
 
     func rebuildOpportunities() async {
         guard let store else { return }
+        rebuildGeneration += 1
+        let generation = rebuildGeneration
         guard let items = try? await store.opportunityItems(), let decisions = try? await store.decisions() else { return }
-        let s = settings
+        let s = settings.validated()
         let result = await Task.detached(priority: .userInitiated) {
             let opps = OpportunityBuilder.build(items, decisions: decisions)
             let now = Date.now
@@ -255,6 +303,7 @@ final class AppModel {
             }
             return (opps, status, DuplicateDetector.groups(opps, decisions: decisions), FollowUpRules.upcomingInterviews(opps, now: now))
         }.value
+        guard generation == rebuildGeneration else { return }   // superseded by a newer rebuild or a deletion
         opportunities = result.0
         followUp = result.1
         duplicateGroups = result.2
@@ -263,10 +312,11 @@ final class AppModel {
     }
 
     private func deliverNotifications() async {
-        await notifications.deliver(opportunities: opportunities, followUp: followUp, interviews: upcomingInterviews)
+        await notifications?.deliver(opportunities: opportunities, followUp: followUp, interviews: upcomingInterviews)
     }
 
     private func enableNotifications() async {
+        guard let notifications else { return }
         let ok = await notifications.requestAuthorization()
         notificationsDenied = !ok
         if ok {
@@ -281,28 +331,35 @@ final class AppModel {
     /// Wipes every email, analysis, decision, account and sync state. Optionally also the API keys / OAuth client.
     func resetAllData(includingAPIKeys: Bool) async {
         timerTask?.cancel()
-        for t in retryTasks.values { t.cancel() }
-        retryTasks = [:]
-        for a in settings.accounts {
-            setSecret(nil, for: .refreshToken(account: a.email))
-            await tokens.invalidate(account: a.email)
+        signInTask?.cancel()
+        // Running syncs and analyses must end first, or they could write back what we delete.
+        let accounts = work.busyAccounts.union(settings.accounts.map(\.email))
+        await work.stop(accounts) {
+            for t in retryTasks.values { t.cancel() }
+            retryTasks = [:]
+            for a in settings.accounts {
+                setSecret(nil, for: .refreshToken(account: a.email))
+                await tokens.invalidate(account: a.email)
+            }
+            if includingAPIKeys {
+                do { try secrets.removeAll() } catch { lastError = "Keychain: \(error)" }
+                secretsRevision += 1
+            }
+            do { try await store?.deleteEverything() } catch { lastError = "Couldn't clear the database: \(error.localizedDescription)" }
+            notifications?.clearAll()
+            settingsStore.reset()
+            settings = AppSettings()
+            accountStatus = [:]
+            quotaPausedUntil = [:]
+            pipeline = nil
+            messageCounts = [:]
+            exhaustedCounts = [:]
+            rebuildGeneration += 1
+            opportunities = []
+            followUp = [:]
+            duplicateGroups = []
+            upcomingInterviews = []
         }
-        if includingAPIKeys {
-            do { try secrets.removeAll() } catch { lastError = "Keychain: \(error)" }
-            secretsRevision += 1
-        }
-        do { try await store?.deleteEverything() } catch { lastError = "Couldn't clear the database: \(error.localizedDescription)" }
-        notifications.clearAll()
-        settingsStore.reset()
-        settings = AppSettings()
-        accountStatus = [:]
-        quotaPausedUntil = [:]
-        pipeline = nil
-        messageCounts = [:]
-        opportunities = []
-        followUp = [:]
-        duplicateGroups = []
-        upcomingInterviews = []
         scheduleTimer()
     }
 
@@ -372,7 +429,8 @@ final class AppModel {
         retryTasks[account] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(1, date.timeIntervalSinceNow)))
             guard !Task.isCancelled, let self,
-                  let config = self.settings.accounts.first(where: { $0.email == account && $0.isEnabled }) else { return }
+                  let config = self.configuredAccount(account), config.isEnabled else { return }
+            self.retryTasks[account] = nil   // or `sync` would cancel the very task it's running in
             await self.sync(config)
         }
     }
@@ -380,8 +438,13 @@ final class AppModel {
     func refreshFromStore() async {
         guard let store else { return }
         var counts: [String: Int] = [:]
-        for a in settings.accounts { counts[a.email] = (try? await store.messageCount(account: a.email)) ?? 0 }
+        var exhausted: [String: Int] = [:]
+        for a in settings.accounts {
+            counts[a.email] = (try? await store.messageCount(account: a.email)) ?? 0
+            exhausted[a.email] = try? await store.exhaustedExtractionCount(account: a.email, maxAttempts: ExtractionPipeline.maxAttempts)
+        }
         messageCounts = counts
+        exhaustedCounts = exhausted
         await rebuildOpportunities()
         for a in settings.accounts where accountStatus[a.email] == nil {
             if let s = try? await store.syncState(account: a.email) {
@@ -394,7 +457,7 @@ final class AppModel {
     // MARK: Accounts
 
     func beginAddAccount(loginHint: String? = nil) {
-        guard !isSigningIn else { return }
+        guard !isDemo, !isSigningIn else { return }
         isSigningIn = true
         signInTask = Task {
             defer { isSigningIn = false }
@@ -404,16 +467,24 @@ final class AppModel {
                     await MainActor.run { _ = NSWorkspace.shared.open(url) }
                 }
                 await tokens.seed(account: result.email, accessToken: result.accessToken, expiresIn: result.expiresIn)
+                if Task.isCancelled {   // cancelled or reset while finishing: leave nothing behind
+                    if configuredAccount(result.email) == nil {
+                        setSecret(nil, for: .refreshToken(account: result.email))
+                        await tokens.invalidate(account: result.email)
+                    }
+                    return
+                }
                 secretsRevision += 1
-                if !settings.accounts.contains(where: { $0.email == result.email }) {
+                if configuredAccount(result.email) == nil {
                     settings.accounts.append(GmailAccountConfig(email: result.email))
                 }
                 accountStatus[result.email] = nil
                 NSApp.activate(ignoringOtherApps: true)
-                if let config = settings.accounts.first(where: { $0.email == result.email }) {
+                if let config = configuredAccount(result.email) {
                     await sync(config)
                 }
             } catch is CancellationError {
+            } catch where Task.isCancelled {
             } catch {
                 lastError = error.localizedDescription
             }
@@ -425,12 +496,16 @@ final class AppModel {
     }
 
     func removeAccount(_ email: String) async {
-        retryTasks[email]?.cancel()
-        setSecret(nil, for: .refreshToken(account: email))
-        await tokens.invalidate(account: email)
-        try? await store?.deleteAll(account: email)
-        settings.accounts.removeAll { $0.email == email }
-        accountStatus[email] = nil
+        await work.stop([email]) {
+            retryTasks.removeValue(forKey: email)?.cancel()
+            setSecret(nil, for: .refreshToken(account: email))
+            await tokens.invalidate(account: email)
+            do { try await store?.deleteAll(account: email) } catch { lastError = "Couldn't delete the account's data: \(error.localizedDescription)" }
+            settings.accounts.removeAll { $0.email == email }
+            accountStatus[email] = nil
+            quotaPausedUntil[email] = nil
+            rebuildGeneration += 1
+        }
         await refreshFromStore()
     }
 

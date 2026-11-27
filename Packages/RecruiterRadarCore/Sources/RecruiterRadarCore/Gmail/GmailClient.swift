@@ -86,16 +86,15 @@ public struct GmailClient: Sendable {
         return items
     }
 
-    /// Returns message refs added since `startHistoryId` and the newest history id.
-    public func messagesAdded(since startHistoryId: String) async throws -> (refs: [GmailMessageRef], latestHistoryId: String?) {
-        var refs: [GmailMessageRef] = []
+    /// New messages and label changes since `startHistoryId`, plus the newest history id.
+    public func changes(since startHistoryId: String) async throws -> GmailChanges {
+        var changes = GmailChanges()
         var seen = Set<String>()
         var token: String?
-        var latest: String?
         repeat {
             var items = [URLQueryItem(name: "startHistoryId", value: startHistoryId),
-                         URLQueryItem(name: "historyTypes", value: "messageAdded"),
                          URLQueryItem(name: "maxResults", value: "500")]
+            items += ["messageAdded", "labelAdded", "labelRemoved"].map { URLQueryItem(name: "historyTypes", value: $0) }
             if let token { items.append(URLQueryItem(name: "pageToken", value: token)) }
             let page: GmailHistoryList
             do {
@@ -105,13 +104,20 @@ public struct GmailClient: Sendable {
             }
             for rec in page.history ?? [] {
                 for added in rec.messagesAdded ?? [] where seen.insert(added.message.id).inserted {
-                    refs.append(added.message)
+                    changes.added.append(added.message)
                 }
+                changes.labelsAdded += rec.labelsAdded ?? []
+                changes.labelsRemoved += rec.labelsRemoved ?? []
             }
-            latest = page.historyId ?? latest
+            changes.latestHistoryId = page.historyId ?? changes.latestHistoryId
             token = page.nextPageToken
         } while token != nil
-        return (refs, latest)
+        return changes
+    }
+
+    /// nil when Gmail says the item no longer exists (deleted since it was listed, or a replaced draft).
+    static func ifExists<T: Sendable>(_ fetch: @Sendable () async throws -> T) async throws -> T? {
+        do { return try await fetch() } catch let e as HTTPError where e.status == 404 { return nil }
     }
 
     // MARK: Plumbing

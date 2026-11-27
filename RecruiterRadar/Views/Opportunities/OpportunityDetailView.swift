@@ -25,6 +25,9 @@ struct OpportunityDetailView: View {
         .background(.background)
         .onAppear { notes = o.notes }
         .onChange(of: o.id) { _, _ in notes = o.notes }
+        // A merge or split can change the notes under an open editor. Follow it unless there are unsaved edits,
+        // otherwise the next keystroke would save the old text over the combined notes.
+        .onChange(of: o.notes) { old, new in if notes == old { notes = new } }
     }
 
     // MARK: Header
@@ -79,7 +82,7 @@ struct OpportunityDetailView: View {
 
     @ViewBuilder
     private func banners(_ o: Opportunity) -> some View {
-        if let next = o.meetings.filter({ $0.meeting.start > .now }).min(by: { $0.meeting.start < $1.meeting.start }) {
+        if let next = o.meetings.filter({ !$0.meeting.isOver(at: .now) }).min(by: { $0.meeting.start < $1.meeting.start }) {
             Banner(tint: .blue, systemImage: "calendar.badge.clock") {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Interview\(next.event.extraction?.interviewRound.map { " · round \($0)" } ?? "")").font(.headline)
@@ -234,7 +237,7 @@ struct TimelineItemView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "calendar").foregroundStyle(.blue)
                         Text(m.start.formatted(date: .abbreviated, time: .shortened) + m.platformSuffix).font(.caption)
-                        if let url = m.joinLink, m.start > .now.addingTimeInterval(-3600) {
+                        if let url = m.joinLink, !m.isOver(at: .now) {
                             Link("Join", destination: url).font(.caption)
                         }
                     }

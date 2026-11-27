@@ -67,8 +67,11 @@ public actor SyncEngine {
             try await store.save(state)
             return result
         } catch {
-            state.lastError = error.localizedDescription
-            try? await store.save(state)
+            // A cancelled sync didn't fail, and its account may be about to be deleted: record nothing.
+            if !Task.isCancelled {
+                state.lastError = error.localizedDescription
+                try? await store.save(state)
+            }
             throw error
         }
     }
@@ -83,6 +86,8 @@ public actor SyncEngine {
         let known = try await store.knownIDs(account: config.email)
         let toFetch = refs.filter { !known.contains($0.id) }
         let new = try await fetchAndStore(toFetch, client: client, account: config.email, report: report)
+        // The query may skip replies sent since the last sync (they're not in the inbox), so look at job threads again.
+        try await store.clearThreadBackfill(account: config.email)
         state.historyID = profile.historyId
         state.lastFullSyncAt = now()
         return SyncResult(account: config.email, mode: .full, newMessages: new)
@@ -91,9 +96,12 @@ public actor SyncEngine {
     private func incremental(client: GmailClient, config: GmailAccountConfig, since: String,
                              state: inout SyncState, report: @Sendable (SyncPhase) -> Void) async throws -> SyncResult {
         report(.listing)
-        let (added, latest) = try await client.messagesAdded(since: since)
-        let known: Set<String> = added.isEmpty ? [] : try await store.knownIDs(account: config.email)
-        let candidates = added.filter { !known.contains($0.id) }
+        let changes = try await client.changes(since: since)
+        let latest = changes.latestHistoryId
+        let labelIDs: Set<String> = changes.isEmpty ? [] : try await labelFilter(client: client, config: config)
+        let refs = Self.refsWorthFetching(changes, labelIDs: labelIDs)
+        let known: Set<String> = refs.isEmpty ? [] : try await store.knownIDs(account: config.email)
+        let candidates = refs.filter { !known.contains($0.id) }
         guard !candidates.isEmpty else {
             if let latest { state.historyID = latest }
             return SyncResult(account: config.email, mode: .incremental, newMessages: [])
@@ -107,7 +115,6 @@ public actor SyncEngine {
             matchedByQuery = Set(try await client.allMessageRefs(query: q, limit: 2_000).map(\.id))
         }
 
-        let labelIDs = try await labelFilter(client: client, config: config)
         let fetched = try await fetchMessages(candidates, client: client, account: config.email, report: report)
         let threads = try await store.knownThreadIDs(account: config.email)
         let keep = fetched.filter {
@@ -116,6 +123,15 @@ public actor SyncEngine {
         try await store.upsert(keep)
         if let latest { state.historyID = latest }
         return SyncResult(account: config.email, mode: .incremental, newMessages: keep)
+    }
+
+    /// New messages, plus older ones that just gained a tracked label or left Spam/Bin.
+    /// Other label changes (read, starred…) are frequent and not worth a request.
+    static func refsWorthFetching(_ changes: GmailChanges, labelIDs: Set<String>) -> [GmailMessageRef] {
+        let labelled = changes.labelsAdded.filter { !labelIDs.isDisjoint(with: $0.labelIds ?? []) }
+        let rescued = changes.labelsRemoved.filter { ($0.labelIds ?? []).contains { $0 == "SPAM" || $0 == "TRASH" } }
+        var seen = Set<String>()
+        return (changes.added + (labelled + rescued).map(\.message)).filter { seen.insert($0.id).inserted }
     }
 
     /// Keep a History API message if it's in a configured label, or it's a reply (incl. mine) in a thread we already track.
@@ -153,18 +169,23 @@ public actor SyncEngine {
                                report: @Sendable (SyncPhase) -> Void) async throws -> [EmailMessage] {
         guard !refs.isEmpty else { return [] }
         let width = concurrency
-        return try await withThrowingTaskGroup(of: EmailMessage.self) { group in
+        return try await withThrowingTaskGroup(of: EmailMessage?.self) { group in
             var iterator = refs.makeIterator()
             func addNext() {
                 guard let ref = iterator.next() else { return }
-                group.addTask { EmailMessage(gmail: try await client.message(id: ref.id), account: account) }
+                group.addTask {
+                    try await GmailClient.ifExists { try await client.message(id: ref.id) }
+                        .map { EmailMessage(gmail: $0, account: account) }
+                }
             }
             for _ in 0..<width { addNext() }
             var out: [EmailMessage] = []
             out.reserveCapacity(refs.count)
-            while let m = try await group.next() {
-                out.append(m)
-                report(.fetching(done: out.count, total: refs.count))
+            var done = 0
+            while let fetched = try await group.next() {
+                done += 1
+                if let fetched { out.append(fetched) }
+                report(.fetching(done: done, total: refs.count))
                 addNext()
             }
             return out

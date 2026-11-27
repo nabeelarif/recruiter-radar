@@ -29,14 +29,14 @@ In Xcode: *Product ▸ Scheme ▸ Edit Scheme… ▸ Run ▸ Arguments* and add 
 ## What it does
 
 - **Connects several Gmail accounts** (read-only). Each account has its own labels and an optional extra Gmail search.
-- **Syncs** at launch, on a timer and with **Sync Now** (⌘R). The first sync covers your look-back window. After that the Gmail History API fetches only what's new. Big first syncs are paced under Gmail's per-user quota (≈250 messages/min) and resume if interrupted.
+- **Syncs** at launch, on a timer and with **Sync Now** (⌘R). The first sync covers your look-back window. After that the Gmail History API fetches only what's new, including older mail you've since given a tracked label or moved out of Spam. Big first syncs are paced under Gmail's per-user quota (≈250 messages/min) and resume if interrupted.
 - **Detects recruiter mail in two steps:**
   1. A local pre-filter scores sender patterns (LinkedIn InMail vs. job alerts, ATS systems, calendar invites, staffing domains) and keywords (RTR, C2C, interview, Calendly/Teams/Zoom/Meet…). Most mail never leaves your Mac.
   2. Candidates are sent to Claude with a strict JSON schema. The app validates every answer itself and retries once with the error. Results are cached per message, so nothing is processed twice.
 - **Groups emails into opportunities.** It links by Gmail thread, by the same recruiter re-pitching a similar role (including LinkedIn's shortened names), by a colleague at the same agency, and by direct-application ATS emails for the same company and role. Your own replies in those threads are fetched too.
 - **Stages:** Outreach → Discussing → RTR → Submitted → Interview 1/2/3+ → Offer, plus Rejected, Withdrawn and Gone quiet. The stage is inferred from the emails and never moves backwards. Change it by hand from the stage menu or by dragging a card on the Dashboard board. A manual stage sticks until a newer email clearly moves things on.
 - **Possible duplicates:** the same job pitched by different agencies is grouped with a confidence level. That means the same or a similar company + title + location, or, for "undisclosed client" roles, a similar role description. **Merge** or **These Are Different** is remembered.
-- **Follow-ups:** an opportunity needs follow-up when you sent the last message, or an interview happened and nothing has arrived since, for N business days (default 5). It's *Gone quiet* after M days (default 21). Optional macOS notifications cover follow-ups (daytime only) and interviews tomorrow (at 6 pm the evening before).
+- **Follow-ups:** an opportunity needs follow-up when you sent the last message, or an interview happened and nothing has arrived since, for N business days (default 5). It's *Gone quiet* after M days (default 21). Neither applies while an interview is still ahead, and the days count from when it ends. Optional macOS notifications cover follow-ups (daytime only) and interviews tomorrow (at 6 pm the evening before).
 - **Your edits are safe.** Notes, merges, splits and manual stages are stored separately and reapplied whenever opportunities are rebuilt.
 
 ## Project layout
@@ -153,7 +153,7 @@ The installed-app OAuth flow with PKCE (S256):
 | "Recruiter Radar wants to use your confidential information…" after every build | Sign with a team (see Build & run) and click **Always Allow** once. Ad-hoc builds change identity every time. |
 | An account shows an orange dot / **Sign In Again** | The refresh token expired or was revoked. This happens every 7 days while the consent screen is in *Testing*. Sign in again; local data is kept. |
 | "Gmail rate limit — resuming at …" | Normal on a big first sync. The app waits and continues by itself. Turning on *Only download job-related mail* (Settings → General) makes first syncs much smaller. |
-| Emails "couldn't be analysed" | Check the Anthropic key and model in Settings → API Keys. Configuration errors stop the run early and don't use up retries; other failures are retried on the next sync (up to 3 times). |
+| Emails "couldn't be analysed" | Check the Anthropic key, model and credit balance. Setup errors stop the run early. They, outages and rate limits don't use up an email's retries. An email that fails on its own is retried on later syncs, up to 3 times; after that, **Try Again** appears under the account in Settings → Accounts. |
 | Nothing appears for an account | Check its labels / extra query in Settings → Accounts, and the look-back window. |
 
 ## Privacy

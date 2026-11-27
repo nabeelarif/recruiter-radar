@@ -3,8 +3,14 @@ import RecruiterRadarCore
 
 @main
 struct RecruiterRadarApp: App {
-    @State private var model = AppModel.launch()
-    @AppStorage("appearance") private var appearance = Appearance.system
+    @State private var model: AppModel
+    @AppStorage private var appearance: Appearance
+
+    init() {
+        let model = AppModel.launch()
+        _model = State(initialValue: model)
+        _appearance = AppStorage(wrappedValue: .system, "appearance", store: model.uiDefaults)
+    }
 
     var body: some Scene {
         WindowGroup("Recruiter Radar", id: "main") {
@@ -12,6 +18,7 @@ struct RecruiterRadarApp: App {
                 .environment(model)
                 .frame(minWidth: 1180, minHeight: 680)
                 .preferredColorScheme(appearance.colorScheme)
+                .defaultAppStorage(model.uiDefaults)
                 .task { await model.start() }
         }
         .defaultSize(width: 1360, height: 860)
@@ -28,6 +35,7 @@ struct RecruiterRadarApp: App {
             SettingsView()
                 .environment(model)
                 .preferredColorScheme(appearance.colorScheme)
+                .defaultAppStorage(model.uiDefaults)
                 .frame(width: 640, height: 600)
         }
     }
