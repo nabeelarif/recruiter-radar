@@ -71,6 +71,11 @@ struct EmailPreparerTests {
 struct ExtractionParsingTests {
     let tz = TimeZone(identifier: "America/Toronto")!
 
+    @Test func acceptsAWithdrawnRejection() throws {
+        let e = try ExtractionParser.parse(["is_job_related": true, "event_type": "rejection_retracted"])
+        #expect(e.eventType == .rejectionRetracted)
+    }
+
     @Test func parsesOutreachAndNormalisesUndisclosedClient() throws {
         let e = try ClaudeExtractor.parseResponse(EmailFixture.claudeResponse("outreach_tool_use"), timeZone: tz)
         #expect(e.isJobRelated)

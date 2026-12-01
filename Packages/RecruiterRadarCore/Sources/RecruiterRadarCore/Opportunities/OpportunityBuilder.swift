@@ -166,6 +166,9 @@ public enum OpportunityMatcher {
             var score: Double?
             if sameRecruiter, titleSim >= 0.6, companyCompatible {
                 score = 1 + titleSim                      // re-pitch / follow-up from the same recruiter
+            } else if sameRecruiter, e.eventType == .rejectionRetracted, e.jobTitle == nil, companyCompatible,
+                      StageRules.computedStage(o.events) == .rejected {
+                score = 0.6                               // "ignore my rejection": the role they turned me down for
             } else if sameRecruiter, e.jobTitle == nil, companyCompatible, !StageRules.computedStage(o.events).isClosed {
                 score = 0.5                               // generic follow-up from a recruiter: their latest open role
             } else if r == nil, o.recruiters.isEmpty, let c = companySim, c >= 0.85, titleSim >= 0.8 {

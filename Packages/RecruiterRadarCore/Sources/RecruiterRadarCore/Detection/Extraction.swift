@@ -11,6 +11,7 @@ public enum EventType: String, Codable, CaseIterable, Sendable {
     case interviewCompleted = "interview_completed"
     case offer
     case rejection
+    case rejectionRetracted = "rejection_retracted"
     case other
 
     public var title: String {
@@ -25,6 +26,7 @@ public enum EventType: String, Codable, CaseIterable, Sendable {
         case .interviewCompleted: "Interview completed"
         case .offer: "Offer"
         case .rejection: "Rejection"
+        case .rejectionRetracted: "Rejection withdrawn"
         case .other: "Other"
         }
     }
@@ -90,8 +92,8 @@ public struct ActionRequest: Codable, Equatable, Hashable, Sendable {
 /// Validated output of the Claude extraction step. Stored per message.
 public struct Extraction: Codable, Equatable, Hashable, Sendable {
     /// Bump when the analysis learns to extract something new, so older results can be checked again on request.
-    /// 2: action requests and interview invitations.
-    public static let currentVersion = 2
+    /// 2: action requests and interview invitations. 3: withdrawn rejections.
+    public static let currentVersion = 3
 
     public var isJobRelated: Bool
     public var confidence: Double?

@@ -82,6 +82,9 @@ public struct ClaudeExtractor: Sendable {
     - event_type is what THIS email does. A first pitch is initial_outreach; a follow-up that mainly adds the JD, rate or details is job_details_shared;
       asking the candidate to confirm/sign exclusivity is rtr_requested; confirming it is in place is rtr_signed; "I submitted you"/"your profile is with the client" is submitted_to_client;
       setting a time is interview_scheduled (with interview_round when inferable: 1 for first/screen, 2, 3…); feedback after an interview is interview_completed.
+      rejection_retracted is an email that takes back an earlier rejection: it says the rejection was sent by mistake or should be disregarded, \
+    or that the candidate it turned down is still being considered. Use it even if the email also mentions next steps. \
+    The email itself must say so; thanks, "let's keep in touch" and ordinary status updates are not a retraction.
       interview_invitation is an invitation to an interview or screening call as the next step in a specific application or conversation, with no time fixed yet \
     (a booking link, or "what times work for you?"). Use it even if this is the first email from that person. A cold pitch that only offers a chat about a role is still initial_outreach.
     - action_required is what this email directly asks the candidate to do so that their application can move forward. The app reminds the candidate until it's done, \

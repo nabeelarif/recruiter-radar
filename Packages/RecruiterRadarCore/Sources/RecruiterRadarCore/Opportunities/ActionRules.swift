@@ -29,9 +29,15 @@ public enum ActionRules {
         let ev = o.events[index]
         guard let request = ev.extraction?.action, !handled.contains(ev.key) else { return nil }
         let later = o.events[(index + 1)...]
-        if later.contains(where: { $0.isFromMe || $0.extraction.map { settles($0.eventType, request.kind) } ?? false }) {
-            return nil
+        let retractedAt = later.last { !$0.isFromMe && $0.extraction?.eventType == .rejectionRetracted }?.date
+        let isSettled = later.contains { next in
+            if next.isFromMe { return true }
+            guard let event = next.extraction?.eventType else { return false }
+            // A rejection that was later withdrawn settles nothing.
+            if event == .rejection, let retractedAt, next.date <= retractedAt { return false }
+            return settles(event, request.kind)
         }
+        if isSettled { return nil }
         guard ev.date >= cutoff(now: now) || request.hasDeadline(after: now) else { return nil }
         return PendingAction(opportunityID: o.id, eventKey: ev.key, company: o.displayCompany, title: o.displayTitle,
                              requester: ev.extraction?.recruiterName ?? ev.message.from.name,

@@ -41,13 +41,13 @@ struct GeneralSettingsView: View {
                 }
             }
 
-            Section("Requests that need your action") {
+            Section("Older analysis") {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Check recent emails for requests")
+                        Text("Check recent emails again")
                         Text(model.recheckCount == 0
                              ? "New emails are checked automatically, and no older ones are waiting."
-                             : "\(model.recheckCount) job email(s) from the last \(ActionRules.maxAgeDays) days were analysed before requests were detected. Checking them uses about that many Claude API requests.")
+                             : "\(model.recheckCount) job email(s) from the last \(ActionRules.maxAgeDays) days were analysed by an older version, which could miss requests or withdrawn rejections. Checking them uses about that many Claude API requests.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()

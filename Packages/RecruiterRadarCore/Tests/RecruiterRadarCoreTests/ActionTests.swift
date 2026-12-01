@@ -180,6 +180,15 @@ struct ActionRulesTests {
         #expect(pending([invite, email("b", at: day(1), event: event)], now: day(2)) == nil)
     }
 
+    @Test func aWithdrawnRejectionBringsTheRequestBack() {
+        let rejection = email("b", at: day(1), event: .rejection)
+        let withdrawal = email("c", at: day(1, hour: 1), event: .rejectionRetracted)
+        #expect(pending([invite, rejection, withdrawal], now: day(2))?.request == booking)
+        // A second rejection clears it again, and so does anything else that had already answered it.
+        #expect(pending([invite, rejection, withdrawal, email("d", at: day(2), event: .rejection)], now: day(3)) == nil)
+        #expect(pending([invite, reply("r", at: day(0, hour: 1)), rejection, withdrawal], now: day(2)) == nil)
+    }
+
     @Test func anUnrelatedFollowUpDoesNotClearIt() {
         #expect(pending([invite, email("b", at: day(1), event: .jobDetailsShared)], now: day(2)) != nil)
     }

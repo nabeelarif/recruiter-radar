@@ -102,6 +102,43 @@ struct StageTests {
         #expect(stage([job("a", thread: t, at: day(0), event: .rejection), job("b", thread: t, at: day(30), event: .interviewScheduled, round: 1)]) == .interview1)
     }
 
+    @Test func aWithdrawnRejectionRestoresTheEarlierStage() {
+        let t = "T"
+        // The rejection and its correction arrive 14 minutes apart, after only a scheduling update and my reply.
+        let sequence = [job("a", thread: t, at: day(0), event: .other, title: nil),
+                        mine("r", thread: t, at: day(0, hour: 1)),
+                        job("b", thread: t, at: day(12), event: .rejection, title: nil),
+                        job("c", thread: t, at: day(12, hour: 0.25), event: .rejectionRetracted, title: nil, round: 1)]
+        #expect(stage(sequence) == .discussing)
+        #expect(stage(sequence + [mine("s", thread: t, at: day(13))]) == .discussing)
+        #expect(stage([job("a", thread: t, at: day(0), event: .interviewScheduled, round: 2), job("b", thread: t, at: day(1), event: .rejection),
+                       job("c", thread: t, at: day(2), event: .rejectionRetracted)]) == .interview2)
+    }
+
+    @Test func aRejectionAfterAWithdrawalClosesItAgain() {
+        let t = "T"
+        #expect(stage([job("a", thread: t, at: day(0), event: .rejection), job("b", thread: t, at: day(1), event: .rejectionRetracted),
+                       job("c", thread: t, at: day(5), event: .rejection)]) == .rejected)
+    }
+
+    @Test func anOrdinaryFollowUpDoesNotReopenARejection() {
+        let t = "T"
+        #expect(stage([job("a", thread: t, at: day(0), event: .submittedToClient), job("b", thread: t, at: day(1), event: .rejection),
+                       job("c", thread: t, at: day(2), event: .other)]) == .rejected)
+    }
+
+    @Test func manualStagesAroundAWithdrawnRejection() {
+        let t = "T"
+        let items = [job("a", thread: t, at: day(0), event: .initialOutreach), job("b", thread: t, at: day(2), event: .rejection),
+                     job("c", thread: t, at: day(3), event: .rejectionRetracted)]
+        var d = OpportunityDecisions()
+        d.stageOverrides[key("a")] = StageOverride(stage: .submitted, at: day(1))
+        #expect(OpportunityBuilder.build(items, decisions: d).first?.stage == .submitted)
+        // A stage I closed by hand stays closed.
+        d.stageOverrides[key("a")] = StageOverride(stage: .rejected, at: day(2, hour: 1))
+        #expect(OpportunityBuilder.build(items, decisions: d).first?.stage == .rejected)
+    }
+
     @Test func manualOverrideSticksUntilANewerEmailMovesItOn() {
         let t = "T"
         let items = [job("a", thread: t, at: day(0), event: .initialOutreach)]
@@ -125,6 +162,20 @@ struct StageTests {
 
 @Suite("Opportunity linking")
 struct LinkingTests {
+    @Test func aWithdrawalInANewThreadRejoinsTheRejectedRole() {
+        let opps = OpportunityBuilder.build([
+            job("a", thread: "T1", at: day(0), event: .submittedToClient, company: "Acme"),
+            job("b", thread: "T1", at: day(1), event: .rejection, company: "Acme"),
+            // Another open role from the same recruiter, which a title-less follow-up would otherwise join.
+            job("c", thread: "T2", at: day(2), event: .initialOutreach, company: "Acme", title: "Android Team Lead"),
+            job("d", thread: "T3", at: day(3), event: .rejectionRetracted, company: "Acme", title: nil),
+        ])
+        #expect(opps.count == 2)
+        let reopened = opps.first { $0.contains(messageKey: key("a")) }
+        #expect(reopened?.contains(messageKey: key("d")) == true)
+        #expect(reopened?.stage == .submitted)
+    }
+
     @Test func sameThreadIsOneOpportunity() {
         let opps = OpportunityBuilder.build([
             job("a", thread: "T", at: day(0), event: .initialOutreach, title: "Senior iOS Developer"),

@@ -49,7 +49,7 @@ public enum Stage: String, Codable, CaseIterable, Sendable, Hashable {
         case .interviewInvitation, .interviewScheduled, .interviewCompleted: interview(round: e.interviewRound)
         case .offer: .offer
         case .rejection: .rejected
-        case .other: nil
+        case .rejectionRetracted, .other: nil
         }
     }
 }
@@ -62,6 +62,7 @@ public struct StageOverride: Codable, Equatable, Hashable, Sendable {
 
 public enum StageRules {
     /// Highest progress stage reached; `.rejected` if a rejection is the latest decisive event.
+    /// A withdrawn rejection is as if it never happened: the earlier progress stands.
     public static func computedStage(_ events: [TimelineEvent]) -> Stage {
         var best: Stage = .outreach
         var bestDate = Date.distantPast
@@ -73,6 +74,7 @@ public enum StageRules {
                 if best == .outreach, !isRejected { best = .discussing; bestDate = ev.date }
                 continue
             }
+            if ev.extraction?.eventType == .rejectionRetracted { rejectedAt = nil }
             guard let e = ev.extraction, let s = Stage.from(e) else { continue }
             if s == .rejected {
                 rejectedAt = ev.date
