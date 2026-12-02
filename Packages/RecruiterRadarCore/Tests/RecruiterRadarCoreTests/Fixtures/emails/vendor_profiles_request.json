@@ -1,0 +1,18 @@
+{
+  "id": "vendor_profiles_request",
+  "threadId": "t-vendor_profiles_request",
+  "from": "Sam Lee <sam@acmestaffing.example>",
+  "subject": "Mobile Architect - iOS / Android - Retail Client",
+  "date": "2026-10-29T20:38:27Z",
+  "snippet": "Can reply back to this email with resume Do you have any potential Mobile App architect profiles that have a strong background in developing retail apps? Looking for a",
+  "body": null,
+  "labels": [
+    "IMPORTANT",
+    "CATEGORY_PERSONAL",
+    "INBOX"
+  ],
+  "bulk": false,
+  "calendar": null,
+  "expectCandidate": true,
+  "needsJobThread": false
+}

@@ -15,7 +15,8 @@ public struct PrefilterResult: Equatable, Sendable {
 public enum PreFilter {
     /// Bump when rules change so previously rejected mail is re-evaluated (locally, for free).
     /// 2: Google's "Invitation from an unknown sender" invites, and mail from people who've sent job mail before.
-    public static let version = 2
+    /// 3: Plain "resume", "profiles", "requirement" and "architect", for agencies asking whether you have someone for a role.
+    public static let version = 3
     public static let threshold = 3
 
     static let linkedInMessageSenders: Set<String> = [
@@ -47,6 +48,8 @@ public enum PreFilter {
         ("next steps", 2), ("calendly.com", 3), ("zoom.us", 2), ("teams.microsoft.com", 2), ("meet.google.com", 2),
         ("inmail", 3), ("candidate", 2), ("candidacy", 3), ("move forward", 2), ("hiring manager", 3),
         ("ios developer", 2), ("ios engineer", 2), ("mobile developer", 2), ("swift", 1), ("swiftui", 1),
+        // Agencies asking whether you have someone for a role ("any potential architect profiles? reply with resume").
+        ("resume", 2), ("profiles", 2), ("requirement", 2), ("architect", 1),
     ]
     static let noiseSignals: [(String, Int)] = [
         ("receipt", -4), ("invoice", -4), ("your order", -4), ("payment", -3), ("security alert", -6),
