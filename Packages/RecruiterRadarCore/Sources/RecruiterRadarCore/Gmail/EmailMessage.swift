@@ -107,7 +107,7 @@ extension EmailMessage {
             snippet: HTMLText.decodeEntities(m.snippet ?? ""),
             labelIds: m.labelIds ?? [],
             bodyText: body,
-            hasCalendarInvite: walk.calendar != nil || (m.payload?.mimeType ?? "").contains("calendar"),
+            hasCalendarInvite: walk.hasCalendar || (m.payload?.mimeType ?? "").contains("calendar"),
             calendarText: walk.calendar,
             isBulk: header("List-Unsubscribe") != nil
         )
@@ -126,7 +126,15 @@ extension EmailMessage {
 }
 
 enum MIMEWalker {
-    struct Result { var plain: String?; var html: String?; var calendar: String? }
+    struct Result {
+        var plain: String?
+        var html: String?
+        /// The invite's text, when Gmail sent it with the message.
+        var calendar: String?
+        var hasCalendar = false
+        /// Where to download invite files Gmail only points to.
+        var calendarAttachmentIDs: [String] = []
+    }
 
     static func walk(_ part: GmailPart) -> Result {
         var r = Result()
@@ -136,14 +144,19 @@ enum MIMEWalker {
 
     private static func visit(_ p: GmailPart, _ r: inout Result) {
         let type = (p.mimeType ?? "").lowercased()
-        let isAttachment = !(p.filename ?? "").isEmpty && !type.hasPrefix("text/calendar")
-        if !isAttachment, let data = p.body?.data, let decoded = Data(base64URLEncoded: data) {
-            let text = String(decoding: decoded, as: UTF8.self)
+        let name = (p.filename ?? "").lowercased()
+        let isCalendar = type.hasPrefix("text/calendar") || type.hasPrefix("application/ics") || name.hasSuffix(".ics")
+        let text = p.body?.data.flatMap { Data(base64URLEncoded: $0) }.map { String(decoding: $0, as: UTF8.self) }
+        if isCalendar {
+            r.hasCalendar = true
+            if let text, !text.isEmpty {
+                r.calendar = r.calendar ?? text
+            } else if let id = p.body?.attachmentId {
+                r.calendarAttachmentIDs.append(id)
+            }
+        } else if name.isEmpty, let text {
             if type.hasPrefix("text/plain"), r.plain == nil { r.plain = text }
             else if type.hasPrefix("text/html"), r.html == nil { r.html = text }
-            else if type.hasPrefix("text/calendar"), r.calendar == nil { r.calendar = text }
-        } else if type.hasPrefix("text/calendar") || type.hasPrefix("application/ics") {
-            r.calendar = r.calendar ?? ""
         }
         for child in p.parts ?? [] { visit(child, &r) }
     }

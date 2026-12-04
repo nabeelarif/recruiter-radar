@@ -2,6 +2,8 @@ import Foundation
 
 public protocol EmailExtracting: Sendable {
     func extract(_ message: EmailMessage) async throws -> Extraction
+    /// What my `reply` to an interview invitation did about its time. `earlier` starts with the invitation.
+    func checkReply(_ reply: EmailMessage, to earlier: [EmailMessage]) async throws -> ReplyCheck
 }
 extension ClaudeExtractor: EmailExtracting {}
 
@@ -19,6 +21,8 @@ public struct PipelineSummary: Equatable, Sendable {
     public var candidates = 0
     public var analyzed = 0
     public var jobRelated = 0
+    /// My replies to interview invitations that were checked for an agreed time.
+    public var repliesChecked = 0
     public var failed = 0
     /// Why the most recent failure happened, for the status line.
     public var lastFailure: String?
@@ -29,7 +33,8 @@ public struct PipelineSummary: Equatable, Sendable {
     public var needsAnotherRun: Bool { backfilledMessages > 0 || rescreened > 0 }
 }
 
-/// Pre-filter → full-body fetch (candidates only) → Claude extraction → cache. Idempotent: every message is processed once.
+/// Pre-filter → full-body fetch (candidates only) → Claude extraction → cache, then my replies to open interview
+/// invitations. Idempotent: every message is processed once.
 public actor ExtractionPipeline {
     public static let maxAttempts = 3
     /// This many outage failures in a row ends the run; the rest wait for the next sync.
@@ -63,15 +68,18 @@ public actor ExtractionPipeline {
     private let extractor: any EmailExtracting
     private let model: String
     private let concurrency: Int
+    private let now: @Sendable () -> Date
     private var running: Set<String> = []
 
     public init(store: RadarStore, makeClient: @escaping @Sendable (String) -> GmailClient,
-                extractor: any EmailExtracting, model: String, concurrency: Int = 3) {
+                extractor: any EmailExtracting, model: String, concurrency: Int = 3,
+                now: @escaping @Sendable () -> Date = Date.init) {
         self.store = store
         self.makeClient = makeClient
         self.extractor = extractor
         self.model = model
         self.concurrency = concurrency
+        self.now = now
     }
 
     public func run(account: String, progress: @escaping @Sendable (PipelineProgress) -> Void = { _ in }) async throws -> PipelineSummary {
@@ -147,6 +155,8 @@ public actor ExtractionPipeline {
         try await recordFailures(unexplained, account: account, countsAsAttempt: false)
         // Only analysis can reveal a new job sender. A run cut short leaves mail pending, so the next one gets here.
         if !pending.isEmpty { summary.rescreened = try await rescreenJobSenders(account: account) }
+        try await downloadMissingInvites(account: account, client: client, summary: &summary)
+        try await checkReplies(account: account, client: client, summary: &summary)
         try await backfillThreads(account: account, client: client, summary: &summary)
         return summary
     }
@@ -162,7 +172,7 @@ public actor ExtractionPipeline {
                 guard let m = iterator.next() else { return }
                 group.addTask {
                     do {
-                        let full = try await Self.withFullBody(m, account: account, client: client)
+                        let full = try await Self.withFullBody(m, client: client)
                         return (full, .success(try await extractor.extract(full)))
                     } catch let e as OAuthError {
                         throw e   // stop: the account needs re-auth
@@ -183,9 +193,60 @@ public actor ExtractionPipeline {
         }
     }
 
-    private static func withFullBody(_ m: EmailMessage, account: String, client: GmailClient) async throws -> EmailMessage {
+    /// Fetches calendar invite files that weren't downloaded with their email. Gmail only; nothing goes to Claude.
+    private func downloadMissingInvites(account: String, client: GmailClient, summary: inout PipelineSummary) async throws {
+        for id in try await store.messagesMissingInvite(account: account) {
+            try Task.checkCancellation()
+            do {
+                // A deleted email has nothing to add; still mark it done so it isn't asked for again.
+                let full = try await GmailClient.ifExists { try await client.fullMessage(id: id) }
+                try Task.checkCancellation()
+                try await store.recordInvite(account: account, id: id, calendarText: full?.calendarText)
+            } catch let e as OAuthError {
+                throw e
+            } catch {
+                if Task.isCancelled || Self.failureKind(error) == .cancelled { throw CancellationError() }
+                summary.failed += 1
+                summary.lastFailure = error.localizedDescription
+                return   // the next sync tries again
+            }
+        }
+    }
+
+    /// Looks at my recent replies to interview invitations that gave no time, to see whether I agreed one.
+    /// These are the only emails of mine that are sent for analysis.
+    private func checkReplies(account: String, client: GmailClient, summary: inout PipelineSummary) async throws {
+        let waiting = try await store.repliesAwaitingCheck(account: account, since: ActionRules.cutoff(now: now()),
+                                                           maxAttempts: Self.maxAttempts)
+        for item in waiting {
+            try Task.checkCancellation()
+            do {
+                let reply = try await Self.withFullBody(item.reply, client: client)
+                let check = try await extractor.checkReply(reply, to: item.earlier)
+                try Task.checkCancellation()
+                try await store.upsert([reply])
+                try await store.recordReplyCheck(account: account, id: reply.id, check: check, model: model)
+                summary.repliesChecked += 1
+            } catch let e as OAuthError {
+                throw e
+            } catch let e as ExtractionError where e.isConfigurationError {
+                throw e
+            } catch {
+                let kind = Self.failureKind(error)
+                if Task.isCancelled || kind == .cancelled { throw CancellationError() }
+                summary.failed += 1
+                summary.lastFailure = error.localizedDescription
+                // As in `run`: an outage, or a rejection before anything has succeeded, isn't this email's fault.
+                let isItsFault = kind == .email || kind == .rejected && summary.analyzed + summary.repliesChecked > 0
+                try await recordFailures([(item.reply.id, error.localizedDescription)], account: account, countsAsAttempt: isItsFault)
+                if kind == .outage { return }
+            }
+        }
+    }
+
+    private static func withFullBody(_ m: EmailMessage, client: GmailClient) async throws -> EmailMessage {
         guard !m.hasFullBody else { return m }
-        let fetched = EmailMessage(gmail: try await client.message(id: m.id, format: .full), account: account)
+        let fetched = try await client.fullMessage(id: m.id)
         var full = m
         full.bodyText = fetched.bodyText ?? m.snippet
         full.calendarText = fetched.calendarText

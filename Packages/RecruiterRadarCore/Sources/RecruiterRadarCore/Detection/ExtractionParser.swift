@@ -116,6 +116,20 @@ public enum ExtractionParser {
         return e
     }
 
+    /// `notBefore`: when the invitation arrived. An agreed time earlier than that is a wrong date.
+    static func parseReplyCheck(_ o: [String: Any], notBefore: Date, timeZone: TimeZone) throws -> ReplyCheck {
+        let raw = (string(o["outcome"]) ?? "").lowercased()
+        guard let outcome = ReplyCheck.Outcome(rawValue: raw) else {
+            throw ExtractionError.invalid("outcome '\(raw)' is not one of \(ReplyCheck.Outcome.allCases.map(\.rawValue).joined(separator: ", "))")
+        }
+        guard outcome == .confirmed else { return ReplyCheck(outcome: outcome) }
+        guard let start = string(o["start"]).flatMap({ parseDate($0, timeZone: timeZone) }), start >= notBefore else {
+            throw ExtractionError.invalid("a confirmed time needs an ISO-8601 start after the invitation was sent")
+        }
+        let end = string(o["end"]).flatMap { parseDate($0, timeZone: timeZone) }.flatMap { $0 > start ? $0 : nil }
+        return ReplyCheck(outcome: outcome, meeting: Meeting(start: start, end: end, platform: string(o["platform"])))
+    }
+
     /// nil when nothing is asked. Lenient on the details: a request with a bad link or date is still a request.
     static func action(_ v: Any?, timeZone: TimeZone) -> ActionRequest? {
         guard let a = v as? [String: Any], let raw = string(a["kind"])?.lowercased() else { return nil }

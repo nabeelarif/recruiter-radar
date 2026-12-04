@@ -4,7 +4,7 @@
 
 A native macOS app (SwiftUI, Swift 6, macOS 14+) that tracks your job search by reading recruiter emails from one or more Gmail accounts. It turns them into a pipeline of opportunities, with stages, follow-up reminders, interview dates and duplicate detection.
 
-Everything is stored locally on your Mac. The app talks only to Gmail (read-only) and, for emails that pass a local pre-filter, the Anthropic API, **using your own keys**.
+Everything is stored locally on your Mac. The app talks only to Gmail (read-only) and, for emails that pass a local pre-filter (and your replies to interview invitations that have no time yet), the Anthropic API, **using your own keys**.
 
 ![Dashboard in dark mode](docs/screenshots/dashboard-dark.jpg)
 
@@ -35,6 +35,8 @@ In Xcode: *Product ▸ Scheme ▸ Edit Scheme… ▸ Run ▸ Arguments* and add 
   2. Candidates are sent to Claude with a strict JSON schema. The app validates every answer itself and retries once with the error. Results are cached per message, so nothing is processed twice.
 - **Groups emails into opportunities.** It links by Gmail thread, by the same recruiter re-pitching a similar role (including LinkedIn's shortened names), by a colleague at the same agency, and by direct-application ATS emails for the same company and role. Your own replies in those threads are fetched too.
 - **Needs your action:** when an email asks you to do something before your application can move on (book a time, reply, complete an assessment, send documents, sign), it's listed at the top of the Dashboard with any link and deadline from the email. It clears when you reply, when a later email overtakes it (such as a confirmed interview time), or when you click **Done**; a booking made through a link may not be detected. Requests older than 30 days drop off unless their deadline is still ahead. With notifications on, you're told when one arrives and then daily for 7 days. **Settings ▸ General ▸ Check Now** re-analyses recent emails that an older version analysed, at about one API request per email.
+- **Calendar invites:** interview times come straight from the attached invite file (Google, Outlook and other .ics invites), read on your Mac. An updated invite replaces the earlier time and a cancellation removes it. All-day entries are ignored.
+- **Tentative interviews:** when an invitation only proposes times and you reply agreeing to one, it shows as a *tentative* interview. The recruiter's own time (in an email or a calendar invite) replaces it; a fresh invitation, a rejection, or a reply of yours that cancels or changes the time removes it. Only replies in the same Gmail thread as the invitation, from the last 30 days, are checked.
 - **Withdrawn rejections:** if a recruiter says a rejection was sent by mistake, the application goes back to its earlier stage. A stage you set by hand as Rejected or Withdrawn stays.
 - **Stages:** Outreach → Discussing → RTR → Submitted → Interview 1/2/3+ → Offer, plus Rejected, Withdrawn and Gone quiet. An invitation to interview counts as Interview even before a time is set. The stage is inferred from the emails and never moves backwards. Change it by hand from the stage menu or by dragging a card on the Dashboard board. A manual stage sticks until a newer email clearly moves things on.
 - **Possible duplicates:** the same job pitched by different agencies is grouped with a confidence level. That means the same or a similar company + title + location, or, for "undisclosed client" roles, a similar role description. **Merge** or **These Are Different** is remembered.
@@ -49,7 +51,7 @@ RecruiterRadar/               SwiftUI app: AppModel, NotificationService, Views/
 Packages/RecruiterRadarCore/  All logic + tests
   Settings/      AppSettings, settings store, Keychain secret store
   Auth/          PKCE, Google OAuth requests, loopback redirect server, token provider
-  Gmail/         Gmail REST client, query builder, MIME/email parsing
+  Gmail/         Gmail REST client, query builder, MIME/email parsing, calendar invites
   Networking/    HTTP client, retry/backoff policy, per-account quota budget
   Persistence/   SwiftData models + RadarStore (@ModelActor)
   Sync/          SyncEngine (full sync + History API)
@@ -73,7 +75,7 @@ scripts/                      Build/test helpers used by run.command
 From the command line:
 
 ```bash
-cd Packages/RecruiterRadarCore && swift test --no-parallel            # core test suite (203 tests)
+cd Packages/RecruiterRadarCore && swift test --no-parallel            # core test suite (232 tests)
 cd ../.. && xcodebuild -project RecruiterRadar.xcodeproj -scheme RecruiterRadar \
   -destination 'platform=macOS' -allowProvisioningUpdates build      # app
 ```
@@ -162,7 +164,7 @@ The installed-app OAuth flow with PKCE (S256):
 ## Privacy
 
 - All data is stored locally in the app's sandbox container (SwiftData).
-- Only emails that pass the local pre-filter are sent to Claude. For each one, that's your account address, the sender's name and address, any different Reply-To address, the date and your time zone, the subject, up to 1,500 characters of any calendar invite, and a cleaned plain-text body (quoted history removed, about 6,000 characters at most).
-- Your own sent mail is never sent to Claude.
+- Only emails that pass the local pre-filter are sent to Claude. For each one, that's your account address, the sender's name and address, any different Reply-To address, the date and your time zone, the subject, the title, time, status and meeting link of any calendar invite (or up to 1,500 characters of one the app can't read), and a cleaned plain-text body (quoted history removed, about 6,000 characters at most).
+- Your own sent mail is sent to Claude in one case only: a reply, from the last 30 days, in a thread with an interview invitation whose time the recruiter hasn't given yet. The reply goes with the invitation and up to two later recruiter emails from that thread, each trimmed as above, to find out whether you agreed a time.
 - Removing an account deletes its token and every email fetched from it.
 - **Settings → General → Reset all data** deletes every downloaded email, analysis, note, merge, connected account, token, setting and pending notification. You can also choose to remove the Google OAuth client and Anthropic key. Gmail itself is never modified: the app only has `gmail.readonly`.

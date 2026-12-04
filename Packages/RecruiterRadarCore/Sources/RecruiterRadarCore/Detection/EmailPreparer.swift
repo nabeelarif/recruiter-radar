@@ -29,6 +29,27 @@ public enum EmailPreparer {
         return head + "\n[…truncated…]\n" + tail
     }
 
+    /// Only what matters from an invite: the raw file lists every guest and can bury the time under zone rules.
+    private static func inviteText(_ ics: String, iso: ISO8601DateFormatter, timeZone: TimeZone) -> String {
+        guard let invite = CalendarInvite(ics: ics, timeZone: timeZone) else { return String(ics.prefix(1_500)) }
+        return [
+            invite.title.map { "Title: \($0)" },
+            invite.isCancelled ? "Status: cancelled" : nil,
+            "Starts: \(iso.string(from: invite.start))",
+            invite.end.map { "Ends: \(iso.string(from: $0))" },
+            invite.platform.map { "Platform: \($0)" },
+            invite.joinURL.map { "Join: \($0)" },
+        ].compactMap { $0 }.joined(separator: "\n")
+    }
+
+    /// `earlier`: the interview invitation and anything the recruiter wrote after it, oldest first.
+    public static func replyPrompt(for reply: EmailMessage, to earlier: [EmailMessage], timeZone: TimeZone = .current) -> String {
+        // The invitation and the latest couple of messages are enough to know what was offered.
+        let context = earlier.count > 3 ? [earlier[0]] + earlier.suffix(2) : earlier
+        return context.map { "RECRUITER'S EMAIL\n" + prompt(for: $0, timeZone: timeZone) }.joined(separator: "\n\n")
+            + "\n\nCANDIDATE'S REPLY\n" + prompt(for: reply, timeZone: timeZone)
+    }
+
     public static func prompt(for m: EmailMessage, timeZone: TimeZone = .current) -> String {
         let body = truncate(cleanBody(m.bodyText ?? m.snippet))
         let iso = ISO8601DateFormatter()
@@ -43,7 +64,7 @@ public enum EmailPreparer {
             "Subject: \(m.subject)",
         ]
         if m.hasCalendarInvite {
-            parts.append("Calendar invite attached:\n\(String((m.calendarText ?? "").prefix(1_500)))")
+            parts.append("Calendar invite attached:\n" + inviteText(m.calendarText ?? "", iso: iso, timeZone: timeZone))
         }
         parts.append("Body:\n\(body)")
         return parts.joined(separator: "\n")

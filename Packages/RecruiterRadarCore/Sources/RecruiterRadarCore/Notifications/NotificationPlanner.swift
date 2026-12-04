@@ -50,7 +50,7 @@ public enum NotificationPlanner {
             let time = i.meeting.start.formatted(date: .omitted, time: .shortened)
             out.append(PlannedNotification(
                 id: id, kind: .interviewTomorrow, opportunityID: i.opportunityID,
-                title: "Interview tomorrow at \(time)",
+                title: "\(i.isTentative ? "Tentative interview" : "Interview") tomorrow at \(time)",
                 body: "\(i.company) — \(i.title)" + (i.round.map { " · round \($0)" } ?? "") + i.meeting.platformSuffix,
                 deliverAt: now < evening ? evening : outsideQuietHours(now, calendar: calendar)))
         }

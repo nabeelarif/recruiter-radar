@@ -25,7 +25,10 @@ public enum OpportunityBuilder {
     public struct Item: Sendable {
         public let message: EmailMessage
         public let extraction: Extraction?
-        public init(message: EmailMessage, extraction: Extraction?) { self.message = message; self.extraction = extraction }
+        public let replyCheck: ReplyCheck?
+        public init(message: EmailMessage, extraction: Extraction?, replyCheck: ReplyCheck? = nil) {
+            self.message = message; self.extraction = extraction; self.replyCheck = replyCheck
+        }
     }
 
     /// Deterministically groups job emails (and my replies in their threads) into opportunities.
@@ -40,7 +43,7 @@ public enum OpportunityBuilder {
 
         // Pass 1: recruiter emails create and link opportunities.
         for item in sorted {
-            let ev = TimelineEvent(message: item.message, extraction: item.extraction)
+            let ev = TimelineEvent(message: item.message, extraction: item.extraction, replyCheck: item.replyCheck)
             if ev.isFromMe || item.extraction == nil {
                 threadFollowers.append(ev)
                 continue

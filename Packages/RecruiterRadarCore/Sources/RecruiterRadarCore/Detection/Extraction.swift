@@ -89,6 +89,24 @@ public struct ActionRequest: Codable, Equatable, Hashable, Sendable {
     public func hasDeadline(after date: Date) -> Bool { deadline.map { $0 > date } ?? false }
 }
 
+/// What one of my replies to an interview invitation did about its time. Stored per reply.
+public struct ReplyCheck: Codable, Equatable, Hashable, Sendable {
+    public enum Outcome: String, Codable, CaseIterable, Sendable {
+        /// I agreed to one specific time that was offered.
+        case confirmed
+        /// I declined, cancelled or asked to change it.
+        case withdrawn
+        case unchanged
+    }
+    public var outcome: Outcome
+    /// The agreed time; only with `.confirmed`.
+    public var meeting: Meeting?
+
+    public init(outcome: Outcome, meeting: Meeting? = nil) {
+        self.outcome = outcome; self.meeting = meeting
+    }
+}
+
 /// Validated output of the Claude extraction step. Stored per message.
 public struct Extraction: Codable, Equatable, Hashable, Sendable {
     /// Bump when the analysis learns to extract something new, so older results can be checked again on request.
@@ -132,6 +150,13 @@ public struct Extraction: Codable, Equatable, Hashable, Sendable {
 
     /// A job email analysed before the analysis learned what it extracts now.
     public var needsRecheck: Bool { isJobRelated && (version ?? 1) < Self.currentVersion }
+
+    /// An interview invitation with the time still to be agreed, so my reply may settle it.
+    public var proposesInterviewTime: Bool { eventType == .interviewInvitation && meeting == nil }
+
+    /// A recruiter email after which a time I agreed to earlier no longer stands on its own:
+    /// they gave the real time, or the process moved past it.
+    public var closesInterviewProposal: Bool { meeting != nil || [.rejection, .interviewCompleted, .offer].contains(eventType) }
 
     public static let notJobRelated = Extraction(isJobRelated: false)
 }

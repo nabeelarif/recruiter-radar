@@ -22,15 +22,36 @@ public struct ClaudeExtractor: Sendable {
 
     public func extract(_ message: EmailMessage) async throws -> Extraction {
         let prompt = EmailPreparer.prompt(for: message, timeZone: timeZone)
-        let result: Extraction
-        do {
-            result = try await attempt(prompt: prompt, correction: nil)
-        } catch ExtractionError.invalid(let why) {
-            result = try await attempt(prompt: prompt, correction: why)
-        } catch ExtractionError.noToolCall {
-            result = try await attempt(prompt: prompt, correction: "it contained no JSON object")
+        let result = try await correctingOnce { correction in
+            let data = try await send { structured in
+                try Self.requestBody(model: model, prompt: prompt, correction: correction, structured: structured)
+            }
+            return try Self.parseResponse(data, timeZone: timeZone)
         }
         return Self.droppingUnseenActionLink(result, prompt: prompt)
+    }
+
+    public func checkReply(_ reply: EmailMessage, to earlier: [EmailMessage]) async throws -> ReplyCheck {
+        let prompt = EmailPreparer.replyPrompt(for: reply, to: earlier, timeZone: timeZone)
+        let invitedAt = earlier.first?.date ?? .distantPast
+        return try await correctingOnce { correction in
+            let data = try await send { structured in
+                try Self.requestBody(model: model, prompt: prompt, correction: correction, structured: structured,
+                                     system: Self.replySystemPrompt, schema: Self.replySchema)
+            }
+            return try ExtractionParser.parseReplyCheck(Self.answerObject(data), notBefore: invitedAt, timeZone: timeZone)
+        }
+    }
+
+    /// Asks again, once, saying what was wrong with the first answer.
+    private func correctingOnce<T>(_ attempt: (_ correction: String?) async throws -> T) async throws -> T {
+        do {
+            return try await attempt(nil)
+        } catch ExtractionError.invalid(let why) {
+            return try await attempt(why)
+        } catch ExtractionError.noToolCall {
+            return try await attempt("it contained no JSON object")
+        }
     }
 
     /// The app offers this link as a button, so it must be one the email really contains, not one the model made up.
@@ -41,7 +62,7 @@ public struct ClaudeExtractor: Sendable {
         return out
     }
 
-    private func attempt(prompt: String, correction: String?) async throws -> Extraction {
+    private func send(_ body: (_ structured: Bool) throws -> Data) async throws -> Data {
         guard let key = try apiKey(), !key.isEmpty else { throw ExtractionError.missingAPIKey }
         var req = URLRequest(url: endpoint)
         req.httpMethod = "POST"
@@ -49,7 +70,7 @@ public struct ClaudeExtractor: Sendable {
         req.setValue(key, forHTTPHeaderField: "x-api-key")
         req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         req.setValue("application/json", forHTTPHeaderField: "content-type")
-        req.httpBody = try Self.requestBody(model: model, prompt: prompt, correction: correction)
+        req.httpBody = try body(true)
 
         let data: Data
         do {
@@ -58,13 +79,13 @@ public struct ClaudeExtractor: Sendable {
             } catch let e as HTTPError where e.status == 400
                         && (e.body.contains("output_config") || e.body.contains("too complex")) {
                 // Model/API doesn't accept structured outputs: ask for plain JSON; local validation still applies.
-                req.httpBody = try Self.requestBody(model: model, prompt: prompt, correction: correction, structured: false)
+                req.httpBody = try body(false)
                 (data, _) = try await retry.run(http, req)
             }
         } catch let e as HTTPError {
             throw ExtractionError.api(status: e.status, message: Self.apiMessage(e.body))
         }
-        return try Self.parseResponse(data, timeZone: timeZone)
+        return data
     }
 
     // MARK: Request / response (static for testability)
@@ -161,7 +182,37 @@ public struct ClaudeExtractor: Sendable {
         ]
     }
 
-    static func requestBody(model: String, prompt: String, correction: String?, structured: Bool = true) throws -> Data {
+    static let replySystemPrompt = """
+    A job seeker was invited to an interview with no time fixed yet. You are given the recruiter's email(s) and then the job seeker's reply. \
+    Decide what the reply does about the interview time.
+    - outcome "confirmed": the reply agrees to one specific date and start time that the recruiter offered, or picks one inside a window the recruiter offered.
+    - outcome "withdrawn": the reply declines the interview, cancels it, or asks for a different time.
+    - outcome "unchanged": anything else, such as thanks, questions, several possible times, only a window of availability, \
+    a time nobody offered when none was agreed before, or notice of a short delay.
+    - start: only when confirmed, ISO-8601 with UTC offset, resolving relative dates against the Date header of the email that uses them. Otherwise empty.
+    - end: ISO-8601 with UTC offset when an end time or duration is stated, otherwise empty.
+    - platform: Zoom, Teams, Google Meet, Phone, Onsite… when stated, otherwise empty.
+    - Never invent facts.
+    """
+
+    static var replySchema: [String: Any] {
+        func text(_ description: String) -> [String: Any] { ["type": "string", "description": description] }
+        let properties: [String: Any] = [
+            "outcome": ["type": "string", "enum": ReplyCheck.Outcome.allCases.map(\.rawValue)],
+            "start": text("ISO-8601 date-time with UTC offset, or empty"),
+            "end": text("ISO-8601 date-time with UTC offset, or empty"),
+            "platform": text("Meeting platform, or empty"),
+        ]
+        return [
+            "type": "object",
+            "properties": properties,
+            "required": Array(properties.keys).sorted(),
+            "additionalProperties": false,
+        ]
+    }
+
+    static func requestBody(model: String, prompt: String, correction: String?, structured: Bool = true,
+                            system: String = systemPrompt, schema: [String: Any] = outputSchema) throws -> Data {
         var content = prompt
         if let correction {
             content += "\n\nNote: a previous answer was rejected because \(correction). Reply again with valid values."
@@ -169,19 +220,24 @@ public struct ClaudeExtractor: Sendable {
         var body: [String: Any] = [
             "model": model,
             "max_tokens": 4_000,   // a ceiling that also covers thinking; answers are much shorter
-            "system": systemPrompt,
+            "system": system,
             "messages": [["role": "user", "content": content]],
         ]
         if structured {
-            body["output_config"] = ["format": ["type": "json_schema", "schema": outputSchema]]
+            body["output_config"] = ["format": ["type": "json_schema", "schema": schema]]
         } else {
-            body["system"] = systemPrompt + "\n\nReply with ONE JSON object only (no prose, no code fences) matching this JSON schema:\n"
-                + String(decoding: try JSONSerialization.data(withJSONObject: outputSchema, options: [.sortedKeys]), as: UTF8.self)
+            body["system"] = system + "\n\nReply with ONE JSON object only (no prose, no code fences) matching this JSON schema:\n"
+                + String(decoding: try JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys]), as: UTF8.self)
         }
         return try JSONSerialization.data(withJSONObject: body)
     }
 
     static func parseResponse(_ data: Data, timeZone: TimeZone) throws -> Extraction {
+        try ExtractionParser.parse(answerObject(data), timeZone: timeZone)
+    }
+
+    /// The JSON object Claude answered with, wherever in the response it put it.
+    static func answerObject(_ data: Data) throws -> [String: Any] {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let content = obj["content"] as? [[String: Any]] else {
             throw ExtractionError.invalid("unexpected response shape")
@@ -193,14 +249,17 @@ public struct ClaudeExtractor: Sendable {
         }
         if let tool = content.first(where: { $0["type"] as? String == "tool_use" }),
            let input = tool["input"] as? [String: Any] {
-            return try ExtractionParser.parse(input, timeZone: timeZone)
+            return input
         }
         let text = content.compactMap { $0["text"] as? String }.joined(separator: "\n")
-        if let data = text.data(using: .utf8), (try? JSONSerialization.jsonObject(with: data)) is [String: Any] {
-            return try ExtractionParser.parse(data, timeZone: timeZone)
+        if let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] {
+            return object
         }
         if let json = ExtractionParser.firstJSONObject(in: text) {
-            return try ExtractionParser.parse(json, timeZone: timeZone)
+            guard let object = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] else {
+                throw ExtractionError.invalid("not a JSON object")
+            }
+            return object
         }
         throw ExtractionError.noToolCall
     }

@@ -73,6 +73,26 @@ public struct GmailClient: Sendable {
                       cost: format == .metadata ? GmailCost.messagesGetMetadata : GmailCost.messagesGetFull)
     }
 
+    /// The whole email, with its calendar invite downloaded when Gmail only points to the file.
+    public func fullMessage(id: String) async throws -> EmailMessage {
+        let raw = try await message(id: id, format: .full)
+        var m = EmailMessage(gmail: raw, account: account)
+        guard m.calendarText == nil, let payload = raw.payload else { return m }
+        // Several parts usually hold copies of the same invite, so the first that downloads will do.
+        for attachment in MIMEWalker.walk(payload).calendarAttachmentIDs {
+            let data = try await Self.ifExists { try await self.attachment(messageID: id, id: attachment) }
+            guard let data, !data.isEmpty else { continue }
+            m.calendarText = String(decoding: data, as: UTF8.self)
+            break
+        }
+        return m
+    }
+
+    public func attachment(messageID: String, id: String) async throws -> Data {
+        let body: GmailBody = try await get("messages/\(messageID)/attachments/\(id)", cost: GmailCost.attachmentsGet)
+        return body.data.flatMap { Data(base64URLEncoded: $0) } ?? Data()
+    }
+
     public func thread(id: String, format: GmailMessageFormat = .metadata) async throws -> GmailThread {
         try await get("threads/\(id)", Self.formatItems(format),
                       cost: format == .metadata ? GmailCost.threadsGetMetadata : GmailCost.threadsGetFull)

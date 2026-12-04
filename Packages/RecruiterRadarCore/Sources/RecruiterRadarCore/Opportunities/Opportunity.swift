@@ -7,11 +7,33 @@ public struct TimelineEvent: Identifiable, Hashable, Sendable {
     public let message: EmailMessage
     public let extraction: Extraction?
 
-    public init(message: EmailMessage, extraction: Extraction?) {
+    /// Only on my replies to interview invitations.
+    public let replyCheck: ReplyCheck?
+
+    /// The calendar invite attached to a recruiter's email.
+    public let invite: CalendarInvite?
+
+    public init(message: EmailMessage, extraction: Extraction?, replyCheck: ReplyCheck? = nil) {
         self.key = MessageRecord.key(account: message.account, id: message.id)
         self.message = message
         self.extraction = extraction
+        self.replyCheck = replyCheck
+        self.invite = message.isFromMe ? nil : message.calendarText.flatMap { CalendarInvite(ics: $0) }
     }
+
+    /// The time this email puts on the timeline: the recruiter's, or one I agreed to in a reply.
+    /// An attached invite is exact, so it outranks what was read from the text; a cancellation has no time.
+    public var meeting: Meeting? {
+        if isFromMe { return replyCheck?.meeting }
+        guard let invite else { return extraction?.meeting }
+        if invite.isCancelled { return nil }
+        var m = invite.meeting
+        m.platform = m.platform ?? extraction?.meeting?.platform
+        m.joinURL = m.joinURL ?? extraction?.meeting?.joinURL
+        return m
+    }
+    /// A time only my reply vouches for, until the recruiter sends their own.
+    public var isTentativeMeeting: Bool { isFromMe && meeting != nil }
 
     public var date: Date { message.date }
     public var isFromMe: Bool { message.isFromMe }
@@ -75,8 +97,44 @@ public struct Opportunity: Identifiable, Hashable, Sendable {
     public var displayTitle: String { title ?? events.first(where: { !$0.isFromMe })?.message.subject ?? "Untitled role" }
     public var headline: String { "\(displayCompany) — \(displayTitle)" }
 
-    /// Meetings mentioned anywhere in the timeline.
+    /// Meetings the recruiter gave anywhere in the timeline, plus a time I've agreed to that still stands
+    /// (its event is my reply). The recruiter's own time, a fresh invitation or a rejection replaces mine.
     public var meetings: [(event: TimelineEvent, meeting: Meeting)] {
-        events.compactMap { ev in ev.extraction?.meeting.map { (ev, $0) } }
+        var out: [(event: TimelineEvent, meeting: Meeting)] = []
+        var tentative: (event: TimelineEvent, meeting: Meeting)?
+        for ev in events {
+            if ev.isFromMe {
+                switch ev.replyCheck?.outcome {
+                case .confirmed: tentative = ev.meeting.map { (ev, $0) }
+                case .withdrawn: tentative = nil
+                case .unchanged, nil: break
+                }
+            } else {
+                if let invite = ev.invite {
+                    // A newer copy of an event replaces the older one. A cancellation also removes
+                    // any other mention of that time.
+                    out.removeAll {
+                        invite.uid != nil && $0.event.invite?.uid == invite.uid || invite.isCancelled && $0.meeting.start == invite.start
+                    }
+                    if invite.isCancelled {
+                        if tentative?.meeting.start == invite.start { tentative = nil }
+                        continue
+                    }
+                }
+                if let m = ev.meeting { out.append((ev, m)) }
+                if ev.meeting != nil || ev.extraction.map({ $0.closesInterviewProposal || $0.proposesInterviewTime }) == true {
+                    tentative = nil
+                }
+            }
+        }
+        // Not twice when their invite for that time had already arrived before I answered.
+        if let tentative, !out.contains(where: { $0.meeting.start == tentative.meeting.start }) { out.append(tentative) }
+        return out
+    }
+
+    /// The interview round of a meeting's email. My reply doesn't say, so it takes the invitation's.
+    public func interviewRound(of event: TimelineEvent) -> Int? {
+        guard event.isFromMe else { return event.extraction?.interviewRound }
+        return events.last { !$0.isFromMe && $0.date <= event.date && $0.extraction?.interviewRound != nil }?.extraction?.interviewRound
     }
 }

@@ -8,6 +8,7 @@ public enum GmailCost {
     public static let messagesList = 5
     public static let messagesGetMetadata = 20
     public static let messagesGetFull = 60
+    public static let attachmentsGet = 20
     public static let threadsGetMetadata = 40
     public static let threadsGetFull = 120
 }

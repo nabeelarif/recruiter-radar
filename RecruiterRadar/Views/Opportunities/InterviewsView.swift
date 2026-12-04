@@ -30,6 +30,10 @@ struct InterviewsView: View {
                                     Text(i.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer()
+                                if i.isTentative {
+                                    Chip(text: "Tentative", tint: .secondary)
+                                        .help("You agreed to this time in a reply. The recruiter hasn't confirmed it yet.")
+                                }
                                 if let r = i.round { Chip(text: "Round \(r)", tint: .orange) }
                                 if let url = i.meeting.joinLink {
                                     Link("Join", destination: url).buttonStyle(.bordered).controlSize(.small)

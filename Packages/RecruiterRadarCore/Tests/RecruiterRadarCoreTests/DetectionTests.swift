@@ -62,7 +62,7 @@ struct EmailPreparerTests {
         #expect(p.contains("From: Google Calendar <calendar-notification@google.com>"))
         #expect(p.contains("Subject: Invitation: Technical Interview"))
         #expect(p.contains("America/Toronto"))
-        #expect(p.contains("DTSTART:20261201T190000Z"))
+        #expect(p.contains("Starts: 2026-12-01T14:00:00-05:00"))
         #expect(p.contains("meet.google.com"))
     }
 }

@@ -18,6 +18,8 @@ public final class MessageRecord {
     public var bodyText: String?
     public var hasCalendarInvite: Bool
     public var calendarText: String?
+    /// When a missing invite file was last asked for, so one that Gmail can't supply is asked for once.
+    public var inviteCheckedAt: Date?
     public var isBulk: Bool
     public var fetchedAt: Date
 
@@ -76,6 +78,8 @@ public final class ProcessingRecord {
     public var prefilterScore: Int
     public var prefilterReasons: [String]
     public var extractionJSON: Data?
+    /// A `ReplyCheck`, only for my replies to interview invitations.
+    public var replyCheckJSON: Data?
     public var isJobRelated: Bool?
     public var model: String?
     public var extractedAt: Date?
@@ -102,6 +106,7 @@ public struct ProcessingState: Equatable, Sendable {
     public var prefilterScore: Int
     public var prefilterReasons: [String]
     public var extraction: Extraction?
+    public var replyCheck: ReplyCheck?
     public var model: String?
     public var extractedAt: Date?
     public var lastError: String?
@@ -131,6 +136,13 @@ public final class ThreadBackfillRecord {
     @Attribute(.unique) public var key: String     // "<account>|<threadID>"
     public var fetchedAt: Date
     public init(key: String, fetchedAt: Date) { self.key = key; self.fetchedAt = fetchedAt }
+}
+
+/// One of my replies waiting to be checked for an agreed interview time.
+public struct ReplyToCheck: Equatable, Sendable {
+    public var reply: EmailMessage
+    /// The invitation, then anything else the recruiter wrote before my reply.
+    public var earlier: [EmailMessage]
 }
 
 public struct ExtractedMessage: Equatable, Sendable, Identifiable {

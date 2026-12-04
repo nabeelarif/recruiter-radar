@@ -82,7 +82,8 @@ struct DashboardView: View {
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text("\(i.company) — \(i.title)").lineLimit(1)
                                             Text(i.meeting.start.formatted(date: .omitted, time: .shortened)
-                                                 + (i.round.map { " · Round \($0)" } ?? "") + i.meeting.platformSuffix)
+                                                 + (i.round.map { " · Round \($0)" } ?? "") + i.meeting.platformSuffix
+                                                 + (i.isTentative ? " · Tentative" : ""))
                                                 .font(.caption).foregroundStyle(.secondary)
                                         }
                                         Spacer()

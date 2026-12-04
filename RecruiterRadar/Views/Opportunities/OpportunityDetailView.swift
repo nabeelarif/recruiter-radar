@@ -103,9 +103,14 @@ struct OpportunityDetailView: View {
         if let next = o.meetings.filter({ !$0.meeting.isOver(at: .now) }).min(by: { $0.meeting.start < $1.meeting.start }) {
             Banner(tint: .blue, systemImage: "calendar.badge.clock") {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Interview\(next.event.extraction?.interviewRound.map { " · round \($0)" } ?? "")").font(.headline)
+                    Text((next.event.isTentativeMeeting ? "Tentative interview" : "Interview")
+                         + (o.interviewRound(of: next.event).map { " · round \($0)" } ?? "")).font(.headline)
                     Text(next.meeting.start.formatted(date: .complete, time: .shortened)
                          + next.meeting.platformSuffix).font(.callout)
+                    if next.event.isTentativeMeeting {
+                        Text("You agreed to this time in a reply. Waiting for the recruiter to confirm.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             } trailing: {
                 if let url = next.meeting.joinLink {
@@ -251,10 +256,11 @@ struct TimelineItemView: View {
                     Text(event.message.snippet).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if let m = event.extraction?.meeting {
+                if let m = event.meeting {
                     HStack(spacing: 8) {
                         Image(systemName: "calendar").foregroundStyle(.blue)
-                        Text(m.start.formatted(date: .abbreviated, time: .shortened) + m.platformSuffix).font(.caption)
+                        Text((event.isTentativeMeeting ? "Tentative · " : "")
+                             + m.start.formatted(date: .abbreviated, time: .shortened) + m.platformSuffix).font(.caption)
                         if let url = m.joinLink, !m.isOver(at: .now) {
                             Link("Join", destination: url).font(.caption)
                         }

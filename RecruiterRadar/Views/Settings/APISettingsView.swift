@@ -23,7 +23,7 @@ struct APISettingsView: View {
             } header: {
                 Text("Anthropic (Claude)")
             } footer: {
-                Text("Only emails that pass the local pre-filter are sent to Claude. Keys are stored in your macOS Keychain.")
+                Text("Only emails that pass the local pre-filter are sent to Claude, plus your replies to interview invitations that have no time yet. Keys are stored in your macOS Keychain.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

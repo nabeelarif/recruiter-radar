@@ -96,6 +96,24 @@ public actor RadarStore {
         return try modelContext.fetchCount(FetchDescriptor<MessageRecord>())
     }
 
+    /// Emails in job threads that carry a calendar invite whose text was never downloaded.
+    public func messagesMissingInvite(account: String) throws -> [String] {
+        let jobThreads = try jobThreadIDs(account: account)
+        let d = FetchDescriptor<MessageRecord>(predicate: #Predicate {
+            $0.account == account && $0.hasCalendarInvite && $0.inviteCheckedAt == nil
+        }, sortBy: [SortDescriptor(\.date)])
+        return try modelContext.fetch(d)
+            .filter { jobThreads.contains($0.threadID) && ($0.calendarText ?? "").isEmpty }
+            .map(\.gmailID)
+    }
+
+    public func recordInvite(account: String, id: String, calendarText: String?, at date: Date = .now) throws {
+        guard let r = try messageRecord(account: account, id: id) else { return }
+        if let calendarText { r.calendarText = calendarText }
+        r.inviteCheckedAt = date
+        try modelContext.save()
+    }
+
     // MARK: Sync state
 
     public func syncState(account: String) throws -> SyncState {
@@ -136,8 +154,12 @@ public actor RadarStore {
     private func state(_ r: ProcessingRecord) -> ProcessingState {
         ProcessingState(account: r.account, gmailID: r.gmailID, threadID: r.threadID, prefilterVersion: r.prefilterVersion,
                         prefilterPassed: r.prefilterPassed, prefilterScore: r.prefilterScore, prefilterReasons: r.prefilterReasons,
-                        extraction: extraction(r),
+                        extraction: extraction(r), replyCheck: replyCheck(r),
                         model: r.model, extractedAt: r.extractedAt, lastError: r.lastError, attempts: r.attempts)
+    }
+
+    private func replyCheck(_ r: ProcessingRecord) -> ReplyCheck? {
+        r.replyCheckJSON.flatMap { try? JSONDecoder().decode(ReplyCheck.self, from: $0) }
     }
 
     public func processing(account: String, id: String) throws -> ProcessingState? {
@@ -236,6 +258,55 @@ public actor RadarStore {
         try modelContext.save()
     }
 
+    /// My unchecked replies, dated `since` or later, in threads where an interview invitation still has no
+    /// time from the recruiter. Oldest first.
+    public func repliesAwaitingCheck(account: String, since: Date, maxAttempts: Int) throws -> [ReplyToCheck] {
+        var extractions: [String: Extraction] = [:]
+        var threads = Set<String>()
+        for r in try jobRecords(account: account) {
+            guard let e = extraction(r) else { continue }
+            extractions[r.gmailID] = e
+            if e.proposesInterviewTime { threads.insert(r.threadID) }
+        }
+        guard !threads.isEmpty else { return [] }
+        let ids = Array(threads)
+        let unchecked = Set(try modelContext.fetch(FetchDescriptor<ProcessingRecord>(predicate: #Predicate {
+            $0.account == account && ids.contains($0.threadID) && $0.replyCheckJSON == nil && $0.attempts < maxAttempts
+        })).map(\.gmailID))
+        let messages = try messagesOldestFirst(matching: #Predicate { $0.account == account && ids.contains($0.threadID) }) { _ in true }
+
+        var open: [String: [EmailMessage]] = [:]   // per thread: the invitation and what followed it
+        var out: [ReplyToCheck] = []
+        for m in messages {
+            if m.isFromMe {
+                if let earlier = open[m.threadId], m.date >= since, unchecked.contains(m.id) {
+                    out.append(ReplyToCheck(reply: m, earlier: earlier))
+                }
+            } else if m.calendarText.flatMap({ CalendarInvite(ics: $0) }) != nil {
+                open[m.threadId] = nil   // their invite gives the time
+            } else if let e = extractions[m.id] {
+                if e.proposesInterviewTime {
+                    open[m.threadId] = [m]
+                } else if e.closesInterviewProposal {
+                    open[m.threadId] = nil
+                } else {
+                    open[m.threadId]?.append(m)
+                }
+            }
+        }
+        return out
+    }
+
+    public func recordReplyCheck(account: String, id: String, check: ReplyCheck, model: String, at date: Date = .now) throws {
+        guard let r = try processingRecord(account: account, id: id) else { return }
+        r.replyCheckJSON = try JSONEncoder().encode(check)
+        r.attempts += 1
+        r.model = model
+        r.extractedAt = date
+        r.lastError = nil
+        try modelContext.save()
+    }
+
     /// People who have sent job mail to this account. Leaves out shared and automated addresses,
     /// and my own connected accounts, which forward all sorts of mail.
     public func jobSenders(account: String) throws -> Set<String> {
@@ -305,13 +376,18 @@ public actor RadarStore {
         for r in try modelContext.fetch(d) { extractions[r.key] = extraction(r) }
         guard !extractions.isEmpty else { return [] }
 
+        var checks: [String: ReplyCheck] = [:]
+        for r in try modelContext.fetch(FetchDescriptor<ProcessingRecord>(predicate: #Predicate { $0.replyCheckJSON != nil })) {
+            checks[r.key] = replyCheck(r)
+        }
+
         let all = try modelContext.fetch(FetchDescriptor<MessageRecord>())
         func thread(_ r: MessageRecord) -> String { TimelineEvent.threadKey(account: r.account, threadID: r.threadID) }
         let jobThreads = Set(all.filter { extractions[$0.key] != nil }.map(thread))
         return all.compactMap { r in
             let e = extractions[r.key]
             guard e != nil || jobThreads.contains(thread(r)) else { return nil }
-            return OpportunityBuilder.Item(message: r.message, extraction: e)
+            return OpportunityBuilder.Item(message: r.message, extraction: e, replyCheck: checks[r.key])
         }
     }
 

@@ -46,7 +46,17 @@ final class StubExtractor: EmailExtracting, @unchecked Sendable {
     private let lock = NSLock()
     private(set) var calls: [String] = []
     let handler: @Sendable (EmailMessage) throws -> Extraction
-    init(_ handler: @escaping @Sendable (EmailMessage) throws -> Extraction) { self.handler = handler }
+    private(set) var replyCalls: [(reply: EmailMessage, earlier: [String])] = []
+    let replyHandler: @Sendable (EmailMessage) throws -> ReplyCheck
+    init(replies replyHandler: @escaping @Sendable (EmailMessage) throws -> ReplyCheck = { _ in ReplyCheck(outcome: .unchanged) },
+         _ handler: @escaping @Sendable (EmailMessage) throws -> Extraction) {
+        self.handler = handler
+        self.replyHandler = replyHandler
+    }
+    func checkReply(_ reply: EmailMessage, to earlier: [EmailMessage]) async throws -> ReplyCheck {
+        lock.withLock { replyCalls.append((reply, earlier.map(\.id))) }
+        return try replyHandler(reply)
+    }
     func extract(_ message: EmailMessage) async throws -> Extraction {
         lock.withLock { calls.append(message.id) }
         return try handler(message)

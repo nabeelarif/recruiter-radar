@@ -18,6 +18,8 @@ public struct UpcomingInterview: Identifiable, Hashable, Sendable {
     public let title: String
     public let round: Int?
     public let meeting: Meeting
+    /// Agreed in my reply, not yet confirmed by the recruiter.
+    public var isTentative = false
 }
 
 public enum FollowUpRules {
@@ -44,7 +46,8 @@ public enum FollowUpRules {
         }
         // An interview whose time has passed with no email afterwards.
         if let end = lastMeetingEnd, last.date <= end, trigger.map({ $0.0 < end }) ?? true {
-            trigger = (end, "Interview happened — no news since")
+            let isTentative = o.meetings.contains { $0.event.isTentativeMeeting && $0.meeting.effectiveEnd == end }
+            trigger = (end, isTentative ? "The time you agreed to has passed — no news since" : "Interview happened — no news since")
         }
         guard let (since, reason) = trigger else { return .none }
         let due = addBusinessDays(followUpBusinessDays, to: since, calendar: calendar)
@@ -79,11 +82,21 @@ public enum FollowUpRules {
     }
 
     public static func upcomingInterviews(_ opps: [Opportunity], now: Date) -> [UpcomingInterview] {
+        // An update or cancellation can land on a different card from the original invite, so the newest copy
+        // of each event is found across all of them.
+        var newest: [String: Date] = [:]
+        for ev in opps.flatMap(\.events) {
+            guard let uid = ev.invite?.uid else { continue }
+            newest[uid] = max(newest[uid] ?? ev.date, ev.date)
+        }
         var seen = Set<String>()
         return opps.filter { !$0.stage.isClosed }.flatMap { o in
-            o.meetings.filter { !$0.meeting.isOver(at: now) }.map {
+            o.meetings.filter { m in
+                !m.meeting.isOver(at: now) && m.event.invite?.uid.map { newest[$0] == m.event.date } ?? true
+            }.map {
                 UpcomingInterview(opportunityID: o.id, company: o.displayCompany, title: o.displayTitle,
-                                  round: $0.event.extraction?.interviewRound, meeting: $0.meeting)
+                                  round: o.interviewRound(of: $0.event), meeting: $0.meeting,
+                                  isTentative: $0.event.isTentativeMeeting)
             }
         }
         .filter { seen.insert($0.id).inserted }
